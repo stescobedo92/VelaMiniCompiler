@@ -364,6 +364,21 @@ public sealed class DeclarationCacheTests : IDisposable
     }
 
     [Fact]
+    public void TheValuesThatAFunctionKeepsHaveNamesOfTheirOwn()
+    {
+        static VelaSourceDocument[] Program(string body) =>
+        [
+            Unit("one.vela", $"fn one(m: HashMap<Int, Int>, k: Int) -> Int {{ {body} }}"),
+            Unit("two.vela", "fn two(m: HashMap<Int, Int>, k: Int) -> Int { if m.contains(k) { return m[k]; } return 0; }"),
+            Unit("main.vela", "fn main() -> Int { let m = HashMap<Int, Int>(); return one(m, 1) + two(m, 1); }")
+        ];
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("return m.get_or(k, 0);"), cache, 0);
+        AssertSameAsClean(Program("if m.contains(k) { return m[k]; } return 1;"), cache, 2);
+        Assert.Contains("__velaFound0", VelaCompiler.Compile(Program("return 1;")).GeneratedSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void OnlyCompilationsWithoutReuseKeepTheIntermediateModel()
     {
         VelaSourceDocument[] program = [Unit("main.vela", "fn main() -> Int { return 0; }")];

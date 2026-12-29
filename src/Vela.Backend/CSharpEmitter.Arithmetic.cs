@@ -636,10 +636,10 @@ internal sealed partial class CSharpEmitter
         _ => false
     };
 
-    private bool IsPlainFunction(CallExpressionSyntax call) => call.Callee switch
+    private bool IsPlainFunction(CallExpressionSyntax call) => !IsHidden(call.Callee) && call.Callee switch
     {
         NameExpressionSyntax name when TryGetNumericType(name.Identifier.Text, out _) => true,
-        _ when CalledFunction(call) is { } function => IsExpandable(function),
+        _ when CalledFunction(call) is { } function => call.Arguments.Count == function.Parameters.Count && IsExpandable(function),
         _ => IsMathFunction(call)
     };
 
@@ -647,7 +647,7 @@ internal sealed partial class CSharpEmitter
         call.Callee is MemberAccessExpressionSyntax { Receiver: NameExpressionSyntax alias } member
         && CalledFunction(call) is null
         && _coreModuleAliases.TryGetValue(alias.Identifier.Text, out var module)
-        && module == "vela.core.math"
+        && module == MathModule
         && (member.Member.Text is "sqrt" or "abs" or "min" or "max" || (call.Arguments.Count == 1 && member.Member.Text is "round" or "round_even" or "floor" or "ceil" or "truncate"));
 
     /// <summary>Declares a variable whose value the group verifies later. Returns false when the value cannot wait.</summary>

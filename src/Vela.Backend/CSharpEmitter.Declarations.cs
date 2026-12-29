@@ -67,7 +67,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("}");
         _writer.WriteLine();
         _writer.WriteLine("internal readonly __VelaCase __velaCase;");
-        foreach (var (csharpType, slotName) in layout.Slots)
+        foreach (var (csharpType, slotName, _) in layout.Slots)
         {
             _writer.WriteLine($"internal readonly {csharpType} {slotName};");
         }
@@ -78,7 +78,7 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("{");
         _writer.Indent();
         _writer.WriteLine("__velaCase = velaCase;");
-        foreach (var (_, slotName) in layout.Slots)
+        foreach (var (_, slotName, _) in layout.Slots)
         {
             _writer.WriteLine($"this.{slotName} = {slotName};");
         }
@@ -416,6 +416,7 @@ internal sealed partial class CSharpEmitter
                 }
 
                 _isInConstructor = true;
+                InspectNames(declaration, [], [field.Initializer]);
                 var initializer = EmitExpression(field.Initializer, constructorScope, fieldType);
                 _isInConstructor = false;
                 _writer.WriteLine($"{FieldInitialization(field, fieldType, ConvertCode(fieldType, initializer, field.Initializer))};");

@@ -17,6 +17,7 @@
 - **Changed, registry server:** the first start changes the database, and an older version cannot open it afterwards. [Make a backup](https://stescobedo92.github.io/VelaMiniCompiler/guides/run-registry.html#upgrade) first. Sessions older than 30 days end.
 - **Changed, output:** when the output goes to a file or to another program and many lines come together, a line waits about a millisecond, or up to 16 on Windows, so that they share a write. The lines that wait go out before standard error, a question, another process and a native library, and at the end of the program, also after a failure or Ctrl+C. They are lost if the process ends at once: with `kill -9`, with `SIGHUP` when the terminal closes on Linux and macOS, or when a native program runs out of stack. In a terminal nothing changes. A small native program grows about 170 KB on Linux and 110 KB on Windows, because it handles the signals to stop. See [the reference](https://stescobedo92.github.io/VelaMiniCompiler/reference/core-modules.html#output).
 - **Changed, NuGet:** a build reads the NuGet settings of your user and of the computer, and the `NuGet.Config` files from your user folder up to the root of the drive. Until 0.14 it also read those of the folders above the compiler and above `VELA_BUILD_DIR`. If one of them has a private feed, add it to the `NuGet.Config` of your user. A build also no longer looks for new versions of the workloads of the SDK or repairs them: use `dotnet workload update` and `dotnet workload repair`. See [the security model](https://stescobedo92.github.io/VelaMiniCompiler/reference/security.html#supply-chain).
+- **Changed, compiler:** `counts[key] += 1` and `counts[key] = counts.get_or(key, 0) + 1`, in a function such as `fn count<T>(counts: HashMap<T, Int>, key: T)`, need `T: Equatable`, as the other uses of the elements of that map do. Until 0.14 the optimizer accepted these two without it.
 
 ### Performance
 
@@ -32,6 +33,7 @@
 - `list.remove_at(list.count - 1)`, for a list that is used as a stack, takes the element without calling the function that moves the rest.
 - A `for` over a list no longer makes a second copy in memory of a struct or a record of more than 16 bytes. Most loops that give a record of four `Double` to a function take about 15% less time, and those that read up to four fields of a struct with six take from 25% to 35% less. A few loops take more, such as one that reads two fields of a record of 24 bytes: 13% on average.
 - `vela package restore` downloads up to eight packages at the same time and does not ask the registry for what the cache has. With 50 packages and a network delay of 50 ms, the first restore takes 0.6 s instead of 3.1 s, and the next one 0.03 s instead of 0.56 s.
+- More uses of a `HashMap` search the key once: a sum of `Int` or `Long` with `counts.set(word, counts.get_or(word, 0) + 1)`, an `if` that adds an amount to a key that exists or gives it that amount, and most reads of a small value that are near `if ages.contains(name)`. See [the guide](https://stescobedo92.github.io/VelaMiniCompiler/guides/text-and-numbers.html#builder).
 
 ### Added
 
@@ -49,6 +51,7 @@
 - The name of a source file can contain quotes and the characters that end a line in C#, such as U+2028. A text can also contain U+2028 and U+2029. Until 0.14 they broke the generated C#.
 - A loop over an `Array<Double>` did not report the overflow of an `Int` in some indexes when the operations after it gave a valid index, as in `values[(j + 1 - 1) - k]` when `j` is the largest `Int`.
 - **Collections:** a `Deque` with 1,073,741,824 places or more can grow, and the content of a larger one can go around the end of its array. Until 0.14 both failed with an index outside the array.
+- **Optimizer:** a variable that has a function and the name of a short function of the program, such as a parameter `twice: Fn<(Int), Int>`, is no longer taken for that function. Until 0.14 `counts[key] = counts.get_or(key, 0) + twice(1)` gave another result when the call changed the map.
 - **Debugger:** `vela-dap` serves several connections to its port at the same time until the program connects, limits the length of their first line and then closes the port.
 - **Debugger:** `vela-dap` answers with an error when an argument of a request is not valid, such as a path with a null character. Until 0.14 it ended.
 - **Tools:** the messages of `vela` show the control characters of a source, a manifest or a registry as visible characters, such as `␛`, and indent the second and next lines of an error. A Windows console without UTF-8 shows `?` instead of the symbols that its code page writes as control characters, such as `→`. The output of your program does not change.

@@ -59,6 +59,9 @@ Position of 'dog': 2
 - `text.code_at` returns a number and creates no text, so a loop over a long text uses no memory.
 - `value = value + part` in a loop copies the text each time. A `TextBuilder` copies each part once. Use it when the number of parts is not small. For a list of parts, `text.join` is enough.
 - `counts.get_or(word, 0)` replaces a search with `contains` and another one with the index.
+- `counts[word] = counts.get_or(word, 0) + 1` searches the word once when the values are `Int` or `Long`. So does `if counts.contains(word) { counts[word] += n; } else { counts[word] = n; }`, with the same `n` in both places.
+- After a statement `if ages.contains(name)`, the reads of `ages[name]` that are near it do not search again when the value is small, as a number, a text or an object is, and nothing between them can change the map or the name. Most calls between them count as a change, and so do `await`, `defer` and the end of a `try` block. A few calls do not, such as `print`, the functions of `vela.core.math` and `vela.core.text`, or `append` on a parameter that is a list or on a new list. If you read the value many times, keep it in a variable: `let age = ages[name];`.
+- An `if` that gives a value searches twice, as in `let age = if ages.contains(name) { ages[name] } else { 0 };`. Write `let age = ages.get_or(name, 0);`.
 
 ## Round amounts {#rounding}
 

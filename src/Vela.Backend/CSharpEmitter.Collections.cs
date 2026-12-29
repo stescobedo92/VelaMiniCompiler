@@ -15,6 +15,11 @@ internal sealed partial class CSharpEmitter
 
     private ExpressionResult EmitElement(IndexExpressionSyntax index, Scope scope)
     {
+        if (scope.Kept(index) is { } found)
+        {
+            return found;
+        }
+
         var receiver = EmitExpression(index.Receiver, scope);
         var indexValue = EmitExpression(index.Index, scope);
         if (ReferenceEquals(index, _placeTarget) && HasStructs(receiver.Type))
@@ -89,11 +94,16 @@ internal sealed partial class CSharpEmitter
         }
 
         var receiver = knownReceiver ?? EmitExpression(member.Receiver, scope);
+        if (scope.Kept(call) is null && EmitMapSum(call, member, receiver, scope) is { } sum)
+        {
+            return sum;
+        }
+
         var arguments = call.Arguments.Select((argument, index) => EmitExpression(argument.Expression, scope, ExpectedArgument(receiver.Type, member.Member.Text, index))).ToArray();
         return receiver.Type.Name switch
         {
             "List" when receiver.Type.TypeArguments.Count == 1 => EmitVectorMethod(call, receiver, member.Member, arguments),
-            "HashMap" when receiver.Type.TypeArguments.Count == 2 => EmitHashMapMethod(call, receiver, member.Member, arguments),
+            "HashMap" when receiver.Type.TypeArguments.Count == 2 => EmitHashMapMethod(call, receiver, member.Member, arguments, scope),
             "HashSet" when receiver.Type.TypeArguments.Count == 1 => EmitHashSetMethod(call, receiver, member.Member, arguments),
             "Queue" when receiver.Type.TypeArguments.Count == 1 => EmitQueueMethod(call, receiver, member.Member, arguments),
             "Stack" when receiver.Type.TypeArguments.Count == 1 => EmitStackMethod(call, receiver, member.Member, arguments),
@@ -145,15 +155,20 @@ internal sealed partial class CSharpEmitter
         CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, string name, VelaType result, ExpressionResult[] arguments, VelaType[] parameters) =>
         WithSourceLocation(EmitCollectionOperation(call, receiver, member, name, result, arguments, parameters), call);
 
-    private ExpressionResult EmitHashMapMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
+    private ExpressionResult EmitHashMapMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments, Scope scope)
     {
         var key = receiver.Type.TypeArguments[0];
         var value = receiver.Type.TypeArguments[1];
         EnsureHashable(key, member.Span);
         return member.Text switch
         {
+            "set" when arguments is [_, var added] && IsAssignable(value, added.Type) && scope.Kept(call) is { } found =>
+                EmitCollectionOperation(call, receiver, member, "Set", VelaType.Unit, [arguments[0], Keep(found, value, added, call.Arguments[1])], [key, value]),
             "set" => EmitCollectionOperation(call, receiver, member, "Set", VelaType.Unit, arguments, [key, value]),
             "try_get" => EmitCollectionOperation(call, receiver, member, "TryGet", new VelaType("Option", [value]), arguments, [key]),
+            "contains" when arguments is [{ Type.IsUnknown: false } searched] && IsAssignable(key, searched.Type) && _mapSearches.TryGetValue(call, out var search)
+                && _diagnostics.Items.Count == search.Diagnostics =>
+                WithFoundValue(EmitCollectionOperation(call, receiver, member, "TryFind", VelaType.Bool, arguments, [key]), search),
             "contains" => EmitCollectionOperation(call, receiver, member, "Contains", VelaType.Bool, arguments, [key]),
             "remove" => EmitCollectionOperation(call, receiver, member, "Remove", VelaType.Bool, arguments, [key]),
             "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),

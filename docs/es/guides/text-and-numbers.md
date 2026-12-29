@@ -59,6 +59,9 @@ Position of 'dog': 2
 - `text.code_at` devuelve un número y no crea ningún texto, así que un bucle sobre un texto largo no usa memoria.
 - `value = value + part` en un bucle copia el texto cada vez. Un `TextBuilder` copia cada parte una sola vez. Úsalo cuando el número de partes no sea pequeño. Para una lista de partes basta `text.join`.
 - `counts.get_or(word, 0)` sustituye una búsqueda con `contains` y otra con el índice.
+- `counts[word] = counts.get_or(word, 0) + 1` busca la palabra una sola vez cuando los valores son `Int` o `Long`. Lo mismo hace `if counts.contains(word) { counts[word] += n; } else { counts[word] = n; }`, con la misma `n` en los dos sitios.
+- Después de una instrucción `if ages.contains(name)`, las lecturas de `ages[name]` que estén cerca no vuelven a buscar si el valor es pequeño, como un número, un texto o un objeto, y nada de lo que hay entre medias puede cambiar el mapa ni el nombre. Casi todas las llamadas que haya entre medias cuentan como un cambio, y también `await`, `defer` y el final de un bloque `try`. Unas pocas no cuentan, como `print`, las funciones de `vela.core.math` y `vela.core.text`, o `append` en un parámetro que es una lista o en una lista nueva. Si lees el valor muchas veces, guárdalo en una variable: `let age = ages[name];`.
+- Un `if` que da un valor busca dos veces, como en `let age = if ages.contains(name) { ages[name] } else { 0 };`. Escribe `let age = ages.get_or(name, 0);`.
 
 ## Redondear importes {#rounding}
 

@@ -149,6 +149,7 @@ internal sealed partial class CSharpEmitter
     {
         _statements = statements;
         _capturedNames = null;
+        InspectNames(null, [], []);
     }
 
     /// <param name="Fields">The values that it has, also inside other records.</param>

@@ -1741,9 +1741,10 @@ internal sealed partial class CSharpEmitter
     {
         var receiver = EmitExpression(index.Receiver, scope);
         var indexValue = EmitExpression(index.Index, scope);
-        if (EmitMapSum(index, valueSyntax, receiver, indexValue, scope) is { } sum)
+        var found = scope.Kept(index);
+        if (found is null && FindMapSum(index.Receiver, index.Index, valueSyntax) is { } sum && EmitMapSum(sum, receiver, indexValue, index.Index.Span, scope) is { } result)
         {
-            return sum;
+            return result;
         }
 
         var value = EmitExpression(valueSyntax, scope);
@@ -1777,7 +1778,8 @@ internal sealed partial class CSharpEmitter
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureHashable(receiver.Type.TypeArguments[0], index.Index.Span);
                 EnsureAssignable(receiver.Type.TypeArguments[1], value.Type, valueSyntax.Span);
-                return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax)}");
+                var added = found is null ? CoerceCode(receiver.Type.TypeArguments[1], value, valueSyntax) : Keep(found, receiver.Type.TypeArguments[1], value, valueSyntax).Code;
+                return new ExpressionResult(receiver.Type.TypeArguments[1], $"{receiver.Code}[{indexValue.Code}] = {added}");
             case "OrderedMap" or "LruCache" when receiver.Type.TypeArguments.Count == 2:
                 EnsureAssignable(receiver.Type.TypeArguments[0], indexValue.Type, index.Index.Span);
                 EnsureHashable(receiver.Type.TypeArguments[0], index.Index.Span);
@@ -2095,7 +2097,7 @@ internal sealed partial class CSharpEmitter
                 {
                     var slotName = "__velaSlot" + layout.Slots.Count.ToString(CultureInfo.InvariantCulture);
                     slots.Add(slotName);
-                    layout.Slots.Add((csharpType, slotName));
+                    layout.Slots.Add((csharpType, slotName, types[index]));
                 }
 
                 names[index] = slots[ordinal];
@@ -2997,6 +2999,7 @@ internal sealed partial class CSharpEmitter
         symbol.Kind = kind;
         symbol.LoopDepth = _loopDepth;
         symbol.Declaration = span;
+        _writtenVariables[span.Start] = symbol.Type.Name == "Fn";
         if (_semantic is not null && kind != BindingKind.Synthetic)
         {
             var detail = kind switch
@@ -3560,7 +3563,7 @@ internal sealed partial class CSharpEmitter
     /// </summary>
     private sealed class AlgebraicLayout
     {
-        public List<(string CSharpType, string Name)> Slots { get; } = [];
+        public List<(string CSharpType, string Name, VelaType Type)> Slots { get; } = [];
 
         public Dictionary<string, AlgebraicVariant> Variants { get; } = new(StringComparer.Ordinal);
     }
@@ -3595,6 +3598,7 @@ internal sealed partial class CSharpEmitter
         private readonly Dictionary<string, VariableSymbol> _variables = new(StringComparer.Ordinal);
         private List<VariableSymbol>? _declared;
         private Dictionary<VariableSymbol, ValueRange>? _facts;
+        private Dictionary<ExpressionSyntax, ExpressionResult>? _kept;
 
         /// <summary>Gets whether something is known here about the current value of a variable.</summary>
         public bool HasFacts => _facts is { Count: > 0 } || (_parent is not null && _parent.HasFacts);
@@ -3624,6 +3628,24 @@ internal sealed partial class CSharpEmitter
             {
                 current._facts?.Remove(variable);
             }
+        }
+
+        /// <summary>Remembers the variable that has the value of an expression, in the code of this scope.</summary>
+        public void Keep(ExpressionSyntax expression, ExpressionResult variable) =>
+            (_kept ??= new(ReferenceEqualityComparer.Instance))[expression] = variable;
+
+        /// <summary>Returns the variable that has the value of an expression, or null.</summary>
+        public ExpressionResult? Kept(ExpressionSyntax expression)
+        {
+            for (var current = this; current is not null; current = current._parent)
+            {
+                if (current._kept is not null && current._kept.TryGetValue(expression, out var variable))
+                {
+                    return variable;
+                }
+            }
+
+            return null;
         }
 
         /// <summary>Gets the bindings declared directly in this scope, in declaration order.</summary>

@@ -41,7 +41,7 @@ internal sealed partial class CSharpEmitter
 
         // A function that reaches itself through others finds this zero, and none of them is expanded.
         _expandedNodes[function] = 0;
-        if (_semantic is not null || function.GenericParameters.Count > 0 || !IsShort(function) || OnlyResult(function) is not { } result || !IsPlainArithmetic(result))
+        if (_semantic is not null || function.GenericParameters.Count > 0 || !IsShort(function) || OnlyResult(function) is not { } result || !IsPlainResult())
         {
             return 0;
         }
@@ -53,6 +53,16 @@ internal sealed partial class CSharpEmitter
         }
 
         return _expandedNodes[function] = nodes <= MaximumExpandedNodes ? nodes : 0;
+
+        bool IsPlainResult()
+        {
+            // Only the parameters of the function itself can hide what its expression names.
+            var outer = (_code, _parameters, _visibleVariables, _constructorVariables);
+            (_code, _parameters, _visibleVariables, _constructorVariables) = ([result], function.Parameters, null, null);
+            var isPlain = IsPlainArithmetic(result);
+            (_code, _parameters, _visibleVariables, _constructorVariables) = outer;
+            return isPlain;
+        }
     }
 
     /// <summary>Whether a call gives every argument of a short function by position, so that nothing changes their order.</summary>

@@ -44,6 +44,8 @@ internal sealed partial class CSharpEmitter
         _rangeIdentifier = 0;
         _armIdentifier = 0;
         _valueIdentifier = 0;
+        _foundIdentifier = 0;
+        _nodesToFollow = MaximumFollowedNodes;
         _hasClosures = true;
         _hasHandlers = true;
         _body = default;

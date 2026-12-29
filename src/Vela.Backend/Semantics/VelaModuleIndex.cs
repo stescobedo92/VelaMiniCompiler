@@ -19,7 +19,9 @@ internal sealed class VelaModuleIndex(
     private readonly Dictionary<string, Declaration> _functions = new(StringComparer.Ordinal);
     private readonly HashSet<string> _names = new(StringComparer.Ordinal);
     private readonly HashSet<(string File, string Module)> _imports = [];
-    private readonly HashSet<TextSpan> _reported = [];
+
+    // Where the message about each use is, to report it once.
+    private readonly Dictionary<TextSpan, int> _reported = [];
     private bool _reusesReservedType;
 
     private sealed record Declaration(string File, string? Package, string? Module, string? Visibility);
@@ -299,7 +301,7 @@ internal sealed class VelaModuleIndex(
 
     private void ReportAmbiguous(Dictionary<string, NamedDeclaration> table, SyntaxToken name, string file)
     {
-        if (!_reported.Add(name.Span))
+        if (IsReported(name))
         {
             return;
         }
@@ -314,7 +316,7 @@ internal sealed class VelaModuleIndex(
         }
 
         options.Sort(StringComparer.Ordinal);
-        diagnostics.ReportError("VEL3050", name.Span, $"'{name.Text}' is declared by several imported modules.", $"Use {string.Join(" or ", options)}.");
+        Report("VEL3050", name, $"'{name.Text}' is declared by several imported modules.", $"Use {string.Join(" or ", options)}.");
     }
 
     public void CheckFunction(SyntaxToken use, string key)
@@ -349,10 +351,20 @@ internal sealed class VelaModuleIndex(
         }
 
         var allowed = visibility.Text == "private" ? caller == owner.Name : package?.Invoke(use.Span) == package?.Invoke(visibility.Span);
-        if (!allowed && _reported.Add(use.Span))
+        if (!allowed && !IsReported(use))
         {
-            diagnostics.ReportError("VEL3043", use.Span, $"'{owner.DisplayName}.{use.Text}' is {visibility.Text}.");
+            Report("VEL3043", use, $"'{owner.DisplayName}.{use.Text}' is {visibility.Text}.");
         }
+    }
+
+    /// <summary>Whether there is a message about a use. The emitter forgets the messages of the code that it gives up.</summary>
+    private bool IsReported(SyntaxToken use) =>
+        _reported.TryGetValue(use.Span, out var position) && position < diagnostics.Items.Count && diagnostics.Items[position].Span == use.Span;
+
+    private void Report(string code, SyntaxToken use, string message, string? help = null)
+    {
+        _reported[use.Span] = diagnostics.Items.Count;
+        diagnostics.ReportError(code, use.Span, message, help);
     }
 
     private void CheckAccess(SyntaxToken use, Declaration declaration)
@@ -366,9 +378,9 @@ internal sealed class VelaModuleIndex(
         var imported = declaration.Module is null || _modules.GetValueOrDefault(file) == declaration.Module
             || _imports.Contains((file, declaration.Module));
         var restricted = IsRestricted(use, file, declaration);
-        if ((!imported || restricted) && _reported.Add(use.Span))
+        if ((!imported || restricted) && !IsReported(use))
         {
-            diagnostics.ReportError("VEL3043", use.Span, $"'{use.Text}' is not accessible from this file.",
+            Report("VEL3043", use, $"'{use.Text}' is not accessible from this file.",
                 restricted ? "Check the declaration's visibility." : $"Import '{declaration.Module}' into this file.");
         }
     }
