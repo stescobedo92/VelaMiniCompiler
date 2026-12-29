@@ -8,15 +8,15 @@ namespace Vela.Backend;
 /// <summary>
 /// Writes the limits of a loop such as <c>for dx in -1..=1</c> in its header. .NET then writes its body as many times as the
 /// loop repeats it, without the loop, but only when the first jump of the body is not the one of a check. Otherwise it takes the
-/// check for the end of the loop, and the result is slower than the normal loop.
+/// check for the end of the loop, and the result is slower than the normal loop, which can also check its indexes once.
 /// </summary>
 internal sealed partial class CSharpEmitter
 {
     // Loops with more iterations did not gain, and the ones with many were slower.
     private const int MaximumShortIterations = 4;
 
-    // What starts a jump in the middle of a line. The reading of an element that may not exist jumps too, and it does not fail.
-    private static readonly string[] Jumps = [" && ", " || ", " ? ", "VelaElements.Read("];
+    // What jumps in the middle of a line.
+    private static readonly string[] Jumps = [" && ", " || ", " ? "];
 
     private bool TryEmitShortLoop(HirFor loop, RangeExpressionSyntax range, ExpressionResult start, ExpressionResult end, Scope scope, VelaType returnType)
     {
@@ -75,21 +75,16 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
-    /// <summary>Whether the first jump of some code is the one of a check. Only the checks receive the place of the source that they report.</summary>
+    /// <summary>Whether the first jump of some code is the one of a check.</summary>
     private bool StartsWithCheck(string code, SyntaxNode source)
     {
-        var place = ", " + QuoteString(_getLocation(source.Span).FilePath + ":").TrimEnd('"');
+        // Only the checks receive the place of the source that they report. The element of a missing index is a NaN, which fails later.
+        string[] checks = [", " + QuoteString(_getLocation(source.Span).FilePath + ":").TrimEnd('"'), "VelaElements.Read("];
         foreach (var line in code.AsSpan().EnumerateLines())
         {
-            var check = line.IndexOf(place, StringComparison.Ordinal);
-            var jump = line.Length;
-            foreach (var each in Jumps)
-            {
-                var index = line.IndexOf(each, StringComparison.Ordinal);
-                jump = index >= 0 ? Math.Min(jump, index) : jump;
-            }
-
-            if (check >= 0 && check < jump)
+            var check = FirstOf(checks, line);
+            var jump = FirstOf(Jumps, line);
+            if (check < jump)
             {
                 return true;
             }
@@ -102,5 +97,17 @@ internal sealed partial class CSharpEmitter
         }
 
         return false;
+
+        static int FirstOf(string[] texts, ReadOnlySpan<char> line)
+        {
+            var first = line.Length;
+            foreach (var text in texts)
+            {
+                var index = line.IndexOf(text, StringComparison.Ordinal);
+                first = index >= 0 ? Math.Min(first, index) : first;
+            }
+
+            return first;
+        }
     }
 }

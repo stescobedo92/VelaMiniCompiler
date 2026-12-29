@@ -22,10 +22,11 @@ public sealed partial class ShortLoopTests
     [InlineData("for d in 0..4 { total = total ^ ((at + 3) >> d); }", true)]
     [InlineData("for d in 0..3 { let k = at + d; if k >= 0 && k < cells.length { total = total * 10 + cells[k]; } }", true)]
     [InlineData("for d in 0..3 { if at + d < 0 || cells[at + d] == 2 { continue; } total = total * 10 + d; }", true)]
-    [InlineData("for d in 0..3 { real = real + reals[at + d]; }", true)]
+    [InlineData("for d in 0..3 { real = real * 0.5 + 0.25; }", true)]
     [InlineData("for d in 0..3 { total = total * 10 + d; }", false)]
     [InlineData("for d in 0..3 { total += 2147483000; }", false)]
     [InlineData("for d in 0..3 { total += cells[at + d]; }", false)]
+    [InlineData("for d in 0..3 { real = real + reals[at + d]; }", false)]
     [InlineData("for d in 0..3 { let k = cells[at + d]; if k > 2 { total += k; } }", false)]
     [InlineData("for d in 0..3 { if cells[at + d] > 2 && d > 0 { total += d; } }", false)]
     public void AShortLoopHasItsLimitsInItsHeaderUnlessItStartsWithACheck(string loop, bool isShort)
@@ -55,28 +56,24 @@ public sealed partial class ShortLoopTests
     }
 
     [Fact]
-    public void ALoopThatStartsWithACheckKnowsNothingFromTheShortOne()
+    public void ALoopThatStartsWithACheckKnowsWhatWasTrueBeforeIt()
     {
-        // The sum has a check in the second loop, because the first one has already used all the numbers that fit.
+        // The three sums fit from the first value of the total, but not from the last one.
         const string source = """
-            fn run(start: Int, a: Array<Int>) -> Text {
-                var total = start;
-                try {
-                    for d in 0..2 { let k = a[d]; if k > 0 { total += 1; } }
-                    for d in 0..2 { let k = a[d + 1]; if k > 0 { total += 1; } }
-                } catch VelaRuntimeException error {
-                    return $"{total} {error.message}";
-                }
-                return $"{total}";
+            fn run(a: Array<Int>) -> Int {
+                var total = 2147483644;
+                for d in 0..3 { let k = a[d]; if k > 0 { total = total + 1; print(k); } }
+                return total;
             }
 
             fn main() -> Void {
                 let a = Array<Int>(3);
                 for i in 0..3 { a[i] = i + 1; }
-                for start in 2147483641..2147483647 { print(run(start, a)); }
+                print(run(a));
             }
             """;
-        Assert.Contains("overflow", GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+        Assert.EndsWith("2147483647", GeneratedProgram.RunBothWays(source).Trim(), StringComparison.Ordinal);
+        Assert.DoesNotContain("(total, 1, ", GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -514,7 +514,7 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
         {
             var parent = (slot - 1) >> 2;
             var above = items[parent];
-            if (!VelaCompare.Less(value, above))
+            if (!VelaCompare.IsBefore(value, above))
             {
                 break;
             }
@@ -593,11 +593,6 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    // Two real numbers need the mask of a vector comparison, because the comparison of VelaCompare has a jump for NaN.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int OneIfLess(T left, T right) =>
-        typeof(T) == typeof(double) ? VelaBranchless.One(VelaBranchless.LessOf(left, right)) : VelaBranchless.One(VelaCompare.Less(left, right));
-
     /// <summary>
     /// Puts <paramref name="value"/> in the empty root of <paramref name="items"/> and moves the smallest children up until it
     /// fits. Among equal children the first one moves.
@@ -610,17 +605,17 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
             // Which child of a pair is smaller is close to a coin toss, so the pairs are compared without a jump.
             var first = (4 * slot) + 1;
             var children = items.Slice(first, 4);
-            var left = OneIfLess(children[1], children[0]);
-            var right = 2 + OneIfLess(children[3], children[2]);
+            int left = Unsafe.BitCast<bool, byte>(VelaCompare.IsBefore(children[1], children[0]));
+            var right = 2 + Unsafe.BitCast<bool, byte>(VelaCompare.IsBefore(children[3], children[2]));
             var smallest = children[left];
             var other = children[right];
-            if (VelaCompare.Less(other, smallest))
+            if (VelaCompare.IsBefore(other, smallest))
             {
                 smallest = other;
                 left = right;
             }
 
-            if (!VelaCompare.Less(smallest, value))
+            if (!VelaCompare.IsBefore(smallest, value))
             {
                 items[slot] = value;
                 return;
@@ -636,13 +631,13 @@ public sealed class VelaPriorityQueue<T> : IEnumerable<T>
             var smallest = (4 * slot) + 1;
             for (var next = smallest + 1; next < items.Length; next++)
             {
-                if (VelaCompare.Less(items[next], items[smallest]))
+                if (VelaCompare.IsBefore(items[next], items[smallest]))
                 {
                     smallest = next;
                 }
             }
 
-            if (VelaCompare.Less(items[smallest], value))
+            if (VelaCompare.IsBefore(items[smallest], value))
             {
                 items[slot] = items[smallest];
                 slot = smallest;
