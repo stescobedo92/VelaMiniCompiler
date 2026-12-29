@@ -151,7 +151,8 @@ internal sealed class FoundReads
 
     private bool IsFound(IndexExpressionSyntax index) => KeptElements.IsSame(index.Receiver, _map) && KeptElements.IsSame(index.Index, _key);
 
-    private bool Follow(SyntaxNode? node)
+    /// <summary>Counts one more node. Returns false when it is far from the last read, or when there have been too many.</summary>
+    private bool TryCount()
     {
         if (Nodes >= _maximumNodes || Nodes - _lastRead >= MaximumDistance)
         {
@@ -159,6 +160,15 @@ internal sealed class FoundReads
         }
 
         Nodes++;
+        return true;
+    }
+
+    private bool Follow(SyntaxNode? node)
+    {
+        if (!TryCount())
+        {
+            return false;
+        }
 
         switch (node)
         {
@@ -170,7 +180,7 @@ internal sealed class FoundReads
                 _lastRead = Nodes;
                 return true;
             case AssignmentExpressionSyntax assignment:
-                return Follow(OperationTree.Children(assignment.Target)) && Follow(assignment.Value) && IsKeptBy(assignment.Target);
+                return FollowAssignment(assignment) && IsKeptBy(assignment.Target);
             case CallExpressionSyntax call:
                 return Follow(call.Callee) && Follow(call.Arguments) && IsKeptBy(call);
             case AwaitExpressionSyntax:
@@ -180,11 +190,11 @@ internal sealed class FoundReads
             case IfStatementSyntax choice:
                 return Follow(choice.Condition) && FollowEach([choice.ThenBlock, choice.ElseClause]);
             case MatchExpressionSyntax match:
-                return Follow(match.Subject) && FollowEach(match.Arms);
+                return Follow(match.Subject) && ArePlain(match.Arms.Select(static arm => arm.Pattern)) && FollowEach(match.Arms);
             case MatchStatementSyntax match:
-                return Follow(match.Expression) && FollowEach([.. match.Cases, match.DefaultClause]);
+                return Follow(match.Expression) && ArePlain(match.Cases.Select(static matchCase => matchCase.Pattern)) && FollowEach([.. match.Cases, match.DefaultClause]);
             case SwitchStatementSyntax choice:
-                return Follow(choice.Expression) && FollowEach([.. choice.Cases, choice.DefaultClause]);
+                return Follow(choice.Expression) && ArePlain(choice.Cases.Select(static switchCase => switchCase.Value)) && FollowEach([.. choice.Cases, choice.DefaultClause]);
             case MatchArmSyntax arm:
                 return Declares(arm.Pattern) && Follow(arm.Value);
             case MatchCaseSyntax matchCase:
@@ -213,6 +223,35 @@ internal sealed class FoundReads
             default:
                 return false;
         }
+    }
+
+    /// <summary>Follows an assignment up to the write. The value runs before the place in some of them, and after it in others.</summary>
+    private bool FollowAssignment(AssignmentExpressionSyntax assignment)
+    {
+        var before = _reads.Count;
+        var isKept = Follow(OperationTree.Children(assignment.Target));
+        var after = _reads.Count;
+        if (isKept && Follow(assignment.Value))
+        {
+            return true;
+        }
+
+        _reads.RemoveRange(before, after - before);
+        return false;
+    }
+
+    /// <summary>Whether no value of a case runs code of the program. The values run one after the other until one is the same, and before any body.</summary>
+    private bool ArePlain(IEnumerable<SyntaxNode?> cases)
+    {
+        foreach (var node in cases.OfType<SyntaxNode>().SelectMany(static value => OperationTree.Walk(value)))
+        {
+            if (!TryCount() || node is CallExpressionSyntax or AssignmentExpressionSyntax or AwaitExpressionSyntax)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Follows parts of which only one runs.</summary>

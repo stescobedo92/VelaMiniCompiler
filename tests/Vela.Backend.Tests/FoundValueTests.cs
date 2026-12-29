@@ -175,6 +175,52 @@ public sealed class FoundValueTests
         _ = GeneratedProgram.RunBothWays(Program(body));
     }
 
+    // Each read of a struct is another copy, the value of an assignment can run before its place, the values of the cases can
+    // run code, and some names never mean the variable that has them.
+    [Theory]
+    [InlineData("if points.contains(k) { s = points[k].plus(points[k].move()); s = s * 100 + points[k].move(); }")]
+    [InlineData("if !points.contains(k) { points[k] = Place(3); } s = points[k].plus(points[k].move());")]
+    [InlineData("if pairs.contains(k) { let (p, i) = pairs[k]; let (q, j) = pairs[k]; s = p.move() * 100 + q.move() + i + j; }")]
+    [InlineData("if m.contains(k) { row[m[k] % 4].x = change(m, k); }")]
+    [InlineData("if m.contains(k) { row[m[k] % 4].x += change(m, k); }")]
+    [InlineData("if m.contains(k) { row[1].x = change(m, k) + m[k]; }")]
+    [InlineData("if lists.contains(k) { lists[k][0].x = renew(lists, k); s = lists[k][0].x; }")]
+    [InlineData("if m.contains(k) { switch color { case paint(m, k, Color.Green).color { s = 1; } case Color.Red { s = m[k]; } default { s = m[k] * 2; } } }")]
+    [InlineData("if m.contains(k) { match color { case (paint(m, k, Color.Green)).color { s = 1; } case Color.Red { s = m[k]; } default { s = m[k] * 2; } } }")]
+    [InlineData("if m.contains(k) { match color { case (paint(m, k, Color.Green)).color { s = 1; } default { s = 2; } } s += m[k]; }")]
+    [InlineData("s = Keeper(m).work(k);")]
+    [InlineData("let any: Any = fn(x: Int) -> Int { m[x] = 99; return 1; }; let twice = unbox<Fn<(Int), Int>>(any); if m.contains(k) { s = twice(k); s += m[k]; }")]
+    public void TheValueIsTheOneOfItsPlaceInTheProgram(string body) => _ = GeneratedProgram.RunBothWays(Header + $$"""
+        struct Place { var x: Int; fn move() -> Int { self.x += 1; return self.x; } fn plus(n: Int) -> Int { return self.x * 10 + n; } }
+        enum Color { Red, Green, Blue }
+        record Shade { color: Color; }
+        class Keeper(m: HashMap<Int, Int>) {
+            fn append(k: Int) -> Int { m[k] = m.get_or(k, 0) + 100; return k; }
+            fn work(k: Int) -> Int { var s = 0; if m.contains(k) { let self = [1]; s = m[k]; s += self.append(k); s += m[k]; } return s; }
+        }
+        fn unbox(x: Any) -> Int { return 1; }
+        fn paint(m: HashMap<Int, Int>, k: Int, color: Color) -> Shade { m[k] = m[k] + 100; return Shade(color); }
+        fn renew(lists: HashMap<Int, List<Place>>, k: Int) -> Int { lists[k] = [Place(50)]; return 8; }
+        fn work(m: HashMap<Int, Int>, points: HashMap<Int, Place>, pairs: HashMap<Int, (Place, Int)>, lists: HashMap<Int, List<Place>>, row: List<Place>, color: Color, k: Int) -> Int {
+            var s = 0;
+            {{body}}
+            return s;
+        }
+        fn main() -> Void {
+            for k in 0..3 {
+                let m = HashMap<Int, Int>();
+                let points = HashMap<Int, Place>();
+                let pairs = HashMap<Int, (Place, Int)>();
+                let lists = HashMap<Int, List<Place>>();
+                let row = [Place(1), Place(2), Place(3), Place(4)];
+                for i in 1..3 { m[i] = i * 5; points[i] = Place(i); pairs[i] = (Place(i), i); lists[i] = [Place(i)]; }
+                print(work(m, points, pairs, lists, row, Color.Red, k));
+                for place in row { print(place.x); }
+                for i in 0..3 { print(m.get_or(i, -1)); if points.contains(i) { print(points[i].x); } if lists.contains(i) { print(lists[i][0].x); } }
+            }
+        }
+        """);
+
     // Other modules can wait, or call a function of the program.
     [Theory]
     [InlineData("math.max(k, 2)", 0)]
@@ -364,7 +410,8 @@ public sealed class FoundValueTests
     [InlineData("Box", true)]
     [InlineData("Decimal", true)]
     [InlineData("Option<Long>", true)]
-    [InlineData("Small", true)]
+    [InlineData("Small", false)]
+    [InlineData("(Small, Int)", false)]
     [InlineData("Shape", true)]
     [InlineData("(Long, Long, Long, Long)", true)]
     [InlineData("(Long, Long, Long, Long, Long)", false)]

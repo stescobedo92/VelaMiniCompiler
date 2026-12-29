@@ -201,7 +201,8 @@ internal sealed partial class CSharpEmitter
         bool MayBeFunction(TypeSyntax? type, ExpressionSyntax initializer) => type is not null ? IsFunctionType(type) : Unwrap(initializer) switch
         {
             LiteralExpressionSyntax or BinaryExpressionSyntax or UnaryExpressionSyntax or InterpolatedStringExpressionSyntax or ListExpressionSyntax or TupleExpressionSyntax => false,
-            CallExpressionSyntax { Callee: NameExpressionSyntax { Identifier: var name } } call when VariableAt(name) is not { MayBeFunction: true } && CalledFunction(call) is { } function =>
+            // The type arguments can be the ones of `unbox`, which gives a value of any type.
+            CallExpressionSyntax { TypeArguments.Count: 0, Callee: NameExpressionSyntax { Identifier: var name } } call when VariableAt(name) is not { MayBeFunction: true } && CalledFunction(call) is { } function =>
                 IsFunctionType(function.ReturnType) || function.GenericParameters.Count > 0,
             _ => true
         };

@@ -114,9 +114,9 @@ internal sealed partial class CSharpEmitter
         _diagnostics.Truncate(diagnostics);
         return searches;
 
-        // The scope does not have yet a variable whose declaration comes after the search.
-        VelaType? TypeOf(ExpressionSyntax place, bool isDeclaredLater) =>
-            !isDeclaredLater ? TypeOfPlace(place, scope) : place is NameExpressionSyntax name ? VariableAt(name.Identifier)?.Collection : null;
+        // The scope does not have yet a variable whose declaration comes after the search. In an object, `self` never means a variable.
+        VelaType? TypeOf(ExpressionSyntax place, bool isDeclaredLater) => !isDeclaredLater ? TypeOfPlace(place, scope)
+            : place is NameExpressionSyntax { Identifier: { Text: not "self" } name } ? VariableAt(name)?.Collection : null;
 
         void AddParts(ExpressionSyntax expression)
         {
@@ -146,7 +146,7 @@ internal sealed partial class CSharpEmitter
             || !IsIndexed(member.Receiver) || !IsPlainArithmetic(argument.Expression)
             || OperationTree.Walk(argument.Expression).Any(static node => node is CallExpressionSyntax)
             || TypeOfPlace(member.Receiver, scope) is not { Name: "HashMap", TypeArguments: [var keyType, var type] }
-            || MayHoldStruct(keyType))
+            || MayHoldStruct(keyType) || MayHoldStruct(type))
         {
             return false;
         }
@@ -251,7 +251,8 @@ internal sealed partial class CSharpEmitter
         return structure.Parameters.Select(field => ResolveType(field.Type, structure.GenericNames, field.Type.Span).Substitute(substitutions));
     }
 
-    // The field of a struct can change without an assignment to the variable that has the struct.
+    // The field of a struct can change without an assignment to the variable that has the struct, as in map[key].move(). Each
+    // read of the map gives another copy.
     private bool MayHoldStruct(VelaType type) => IsStruct(type) || IsGenericParameter(type) || (type.Name is "Tuple" or "Option" or "Result" && type.TypeArguments.Any(MayHoldStruct));
 
     /// <summary>Whether a call only computes a value, creates a record or a collection, or prints, apart from what its arguments do.</summary>
