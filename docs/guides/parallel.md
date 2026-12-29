@@ -86,6 +86,8 @@ error VEL3054: All the iterations share 'total' and run at the same time, so thi
 
 The compiler follows the functions that the loop calls, also when they change a parameter. A mutex does not make a change of `total` valid. For that kind of work, use the [tasks of a group](./concurrency#share-data).
 
+The compiler also looks inside the types of the values that the iterations share. A value with more than 1,024 different generic types inside, such as options and tuples, or with more than 64 levels of type arguments, counts as one that can change.
+
 ### Two names for one object {#same-object}
 
 A list can contain the same object twice, and only the running program knows it. If the loop changes the objects of a list, the program looks for repeated ones before the first iteration:

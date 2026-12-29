@@ -43,6 +43,9 @@ public sealed class VelaParser
     private int _depth;
     private int _deepest;
 
+    // The levels of the default values, which the compiler can emit inside one another.
+    private int _defaultLevels;
+
     // The number of diagnostics when the tree passed the limit of levels. What comes after is a consequence.
     private int? _diagnosticLimit;
 
@@ -91,7 +94,7 @@ public sealed class VelaParser
         var endOfFile = Match(TokenKind.EndOfFile);
         ReportOrphanDocumentation();
         var diagnostics = _diagnostics.Items.Take(_diagnosticLimit ?? _diagnostics.Items.Count).ToArray();
-        return new ParseResult(new CompilationUnitSyntax(members, endOfFile) { Depth = _deepest }, diagnostics, _lexResult);
+        return new ParseResult(new CompilationUnitSyntax(members, endOfFile) { Depth = _deepest, DefaultLevels = _defaultLevels }, diagnostics, _lexResult);
     }
 
     private List<AttributeSyntax> ParseAttributes()
@@ -1074,7 +1077,7 @@ public sealed class VelaParser
             if (Current.Kind == TokenKind.Equals)
             {
                 equals = NextToken();
-                defaultValue = ParseExpression();
+                defaultValue = ParseDefaultValue();
                 sawOptional = true;
             }
             else if (sawOptional)
@@ -1098,6 +1101,16 @@ public sealed class VelaParser
         while (Current.Kind is not TokenKind.RightParen and not TokenKind.EndOfFile);
 
         return parameters;
+    }
+
+    private ExpressionSyntax ParseDefaultValue()
+    {
+        var outer = _deepest;
+        _deepest = _depth;
+        var value = ParseExpression();
+        _defaultLevels += value is LiteralExpressionSyntax or NameExpressionSyntax ? 0 : _deepest - _depth;
+        _deepest = Math.Max(_deepest, outer);
+        return value;
     }
 
     private (SyntaxToken? Colon, TypeSyntax? Type) ParseOptionalTypeAnnotation()

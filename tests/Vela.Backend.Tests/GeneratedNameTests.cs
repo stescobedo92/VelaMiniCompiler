@@ -36,6 +36,31 @@ public sealed class GeneratedNameTests
         Assert.Equal(["7", "1x", "2y", "7", "11", "9", "2"], lines);
     }
 
+    /// <summary>The compiler writes copies of a small recursive function, with another name in each one.</summary>
+    [Fact]
+    public void ARecursiveFunctionKeepsTheNamesAndTheTextsOfTheProgram()
+    {
+        const string text = "[__velaSelfCall \u0001\u0002 __velaSelfName]";
+        const string source = $$"""
+            fn __velaSelfCall(n: Int) -> Int { return 100 + n; }
+            fn __velaSelfName(n: Int) -> Int { return 200 + n; }
+            fn calls(n: Int) -> Int {
+                if n < 2 { return __velaSelfCall(n) + __velaSelfName(n); }
+                return calls(n - 1) + calls(n - 2);
+            }
+            fn texts(n: Int) -> Text {
+                if n < 2 { return "{{text}}"; }
+                return texts(n - 1) + texts(n - 2);
+            }
+            fn main() -> Void { print(calls(2)); print(texts(2)); }
+            """;
+
+        foreach (var optimize in new[] { false, true })
+        {
+            Assert.Equal(["602", text + text], GeneratedProgram.Run(source, optimize).Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(static line => line.TrimEnd('\r')));
+        }
+    }
+
     [Fact]
     public async Task NamesCanBeCSharpKeywords()
     {

@@ -86,9 +86,16 @@ internal sealed class DeclarationFingerprints
             if (isWritten)
             {
                 // Its failures report where they happen, so the code also changes when the function moves.
-                var location = _getLocation(new TextSpan(StartOf(syntax), 0));
-                _key.Append(location.Line);
-                _key.Append(location.Column);
+                AppendLocation(StartOf(syntax));
+            }
+
+            foreach (var parameter in ParametersOf(syntax))
+            {
+                // Each call that leaves out the parameter has the code of its default value, which can fail too.
+                if (parameter.DefaultValue is { } value and not LiteralExpressionSyntax)
+                {
+                    AppendLocation(value.Span.Start);
+                }
             }
 
             foreach (var index in syntax is FunctionDeclarationSyntax receiver ? getStructs(receiver) : [])
@@ -192,6 +199,27 @@ internal sealed class DeclarationFingerprints
     }
 
     private UInt128 FileOf(TextSpan span) => _files[_getLocation(span).FilePath];
+
+    private void AppendLocation(int position)
+    {
+        var location = _getLocation(new TextSpan(position, 0));
+        _key.Append(location.Line);
+        _key.Append(location.Column);
+    }
+
+    /// <summary>Returns the parameters that a call to a declaration, or to one of its methods, can leave out or supply.</summary>
+    private static IEnumerable<ParameterSyntax> ParametersOf(StatementSyntax declaration) => declaration switch
+    {
+        FunctionDeclarationSyntax function => function.Parameters,
+        RecordDeclarationSyntax record => record.Members.OfType<RecordMethodSyntax>().SelectMany(static method => method.Function.Parameters),
+        ObjectDeclarationSyntax type => type.ConstructorParameters.Concat(type.Members.SelectMany(static member => member switch
+        {
+            ObjectMethodSyntax method => method.Function.Parameters,
+            InterfaceMethodSyntax method => method.Parameters,
+            _ => []
+        })),
+        _ => []
+    };
 
     /// <summary>Returns the parts of a declaration that other declarations can observe.</summary>
     private static IEnumerable<TextSpan> InterfaceOf(StatementSyntax declaration)

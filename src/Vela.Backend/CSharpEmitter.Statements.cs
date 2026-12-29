@@ -28,7 +28,7 @@ internal sealed partial class CSharpEmitter
         var script = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
         _bindingScope = script;
         InspectBody(script);
-        FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false);
+        FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false, VelaType.Unit, name: null);
         BeginFunctionStructs("script", script, isGeneric: false);
         BeginReused();
         _ = EmitStatements(statements, scope, VelaType.WholeNumber, tailReturnsValue: false);
@@ -117,6 +117,11 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3011", region.Operations[index + 1].Source.Span, "Unreachable statement after a return.", "Remove the statement or move it before the return.");
             }
 
+            if (!returns)
+            {
+                GiveBuilders(_builderEnds.After(statement.Source.Span.Start));
+            }
+
             if (isTail)
             {
                 FlushGroup();
@@ -180,6 +185,7 @@ internal sealed partial class CSharpEmitter
                 EmitRecordDestructuring(recordDestructuring, scope);
                 return false;
             case HirReturn result:
+                GiveBuilders(_builderEnds.Before(statement.Span.Start));
                 EmitReturn(result.Syntax, scope, returnType);
                 return true;
             case HirCheck assertion:
@@ -201,6 +207,7 @@ internal sealed partial class CSharpEmitter
                 EmitWhile(loop, scope, returnType);
                 return false;
             case HirLoopTransfer transfer:
+                GiveBuilders(_builderEnds.Before(statement.Span.Start));
                 return EmitLoopControl(transfer.Keyword, transfer.Continue ? "continue" : "break");
             case HirSelect selection:
                 return EmitSwitch(selection, scope, returnType, isTail);
@@ -264,7 +271,7 @@ internal sealed partial class CSharpEmitter
             return;
         }
 
-        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareOwned(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
+        if (!TryDeclareView(span.Start, symbol, value) && !TryDeclareOwned(span.Start, symbol, value) && !TryDeclareBuilder(span.Start, symbol, value) && !TryDeclareShared(symbol, name, variable, value.Code) && !TryJoinGroup(variable, declaredType, value, initializer))
         {
             FlushGroup();
             _writer.WriteLine($"{CSharpType(declaredType)} {variable} = {value.Code};");
@@ -346,7 +353,7 @@ internal sealed partial class CSharpEmitter
             }
 
             _modules.CheckMember(binding, field.Visibility, record.ToType(), CurrentOwner);
-            var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
+            var fieldType = FieldType(field.Type, record.GenericNames, substitutions);
             var variable = AddVariable(scope, binding.Text, new VariableSymbol(fieldType, false), binding.Span);
             _writer.WriteLine($"{CSharpType(fieldType)} {variable} = {temporary}.{EscapeIdentifier(binding.Text)};");
         }
@@ -540,14 +547,19 @@ internal sealed partial class CSharpEmitter
 
     private bool EmitExpressionStatement(ExpressionSyntax expression, Scope scope, VelaType returnType, bool isTail)
     {
+        var returns = isTail && !returnType.IsSameAs(VelaType.Unit);
+        while (!returns && expression is ParenthesizedExpressionSyntax parenthesized)
+        {
+            expression = parenthesized.Expression;
+        }
+
         if (expression is AssignmentExpressionSyntax { IsCompound: true } compound)
         {
             EmitCompoundAssignment(compound, scope);
             return false;
         }
 
-        var returns = isTail && !returnType.IsSameAs(VelaType.Unit);
-        var result = EmitExpression(expression, scope, returns ? returnType : null);
+        var result = EmitExpression(expression, scope, returns ? returnType : null, isStatement: !returns);
         if (expression is AssignmentExpressionSyntax assignment && !returns)
         {
             WriteAssignment(result, assignment, scope);
@@ -565,11 +577,6 @@ internal sealed partial class CSharpEmitter
 
             _writer.WriteLine($"return {ConvertCode(returnType, result, expression)};");
             return true;
-        }
-
-        while (expression is ParenthesizedExpressionSyntax parenthesized)
-        {
-            expression = parenthesized.Expression;
         }
 
         if (expression is not (CallExpressionSyntax or AwaitExpressionSyntax or AssignmentExpressionSyntax))
@@ -1205,7 +1212,7 @@ internal sealed partial class CSharpEmitter
                 }
             }
 
-            var key = subject.Type + "|" + value.Code;
+            var key = subject.Type + "|" + CaseKey(value);
             if (!seenCases.Add(key))
             {
                 Report("VEL3000", switchCase.Value.Span, "Duplicate switch case value.", "Keep each case value unique.");
@@ -1314,7 +1321,7 @@ internal sealed partial class CSharpEmitter
                     }
 
                     EnsureAssignable(subject.Type, value.Type, valuePattern.Span);
-                    var key = "value|" + value.Code;
+                    var key = "value|" + CaseKey(value);
                     if (!seen.Add(key))
                     {
                         Report("VEL3024", valuePattern.Span, "Duplicate match pattern.", "Keep each match pattern unique.");
@@ -1633,7 +1640,7 @@ internal sealed partial class CSharpEmitter
                     }
 
                     EnsureAssignable(subject.Type, value.Type, valuePattern.Span);
-                    if (!seen.Add("value|" + value.Code))
+                    if (!seen.Add("value|" + CaseKey(value)))
                     {
                         Report("VEL3024", valuePattern.Span, "Duplicate match pattern.", "Keep each match pattern unique.");
                     }
@@ -1659,7 +1666,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var resultType = UnifyValueTypes(values, expected);
-        var code = new StringBuilder("(").Append(subject.Code).Append(" switch { ");
+        var code = new StringBuilder("((").Append(subject.Code).Append(") switch { ");
         for (var index = 0; index < patterns.Count; index++)
         {
             code.Append(patterns[index]).Append(" => ").Append(BranchCode(resultType, values[index].Value, values[index].Syntax)).Append(", ");
@@ -1693,6 +1700,7 @@ internal sealed partial class CSharpEmitter
             $"({condition.Code} ? {BranchCode(type, whenTrue, conditional.WhenTrue)} : {BranchCode(type, whenFalse, conditional.WhenFalse)})",
             IsConstant: condition.IsConstant && whenTrue.IsConstant && whenFalse.IsConstant)
         {
+            TextLength = Math.Max(whenTrue.TextLength, whenFalse.TextLength),
             Range = _optimize && HasRange(type) && HasRange(whenTrue.Type) && HasRange(whenFalse.Type) ? RangeOf(whenTrue).Union(RangeOf(whenFalse)) : null
         };
     }

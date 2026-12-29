@@ -52,7 +52,7 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
-        return $"{CSharpType(type)}, {JsonFormat(type, site)}";
+        return CountContract($"{CSharpType(type)}, {JsonFormat(type, site)}", site);
     }
 
     // Fuse only the direct core call. A text kept in a variable, a user function named serialize, and malformed
@@ -87,9 +87,14 @@ internal sealed partial class CSharpEmitter
     private string JsonFormat(VelaType type, TextSpan site, int depth = 0)
     {
         const string None = "VelaJsonText";
+        if (_sizeError is not null)
+        {
+            return None;
+        }
+
         if (depth > MaximumJsonDepth)
         {
-            Report("VEL3045", site, "The type contains too many other ones for JSON.");
+            ReportEndlessType("VEL3045", type, site, "The type contains too many other ones for JSON.");
             return None;
         }
 
@@ -123,6 +128,7 @@ internal sealed partial class CSharpEmitter
             _jsonFormats[name] = record is null
                 ? JsonEnumFormat(name, CSharpType(type), _enums[type.Name])
                 : JsonRecordFormat(name, type, record, site, depth);
+            CountContract(type, _jsonFormats[name].Length, site);
         }
 
         return name;
@@ -180,7 +186,7 @@ internal sealed partial class CSharpEmitter
                 Report("VEL3045", site, $"A public data contract cannot expose '{record.DisplayName}.{text}'.");
             }
 
-            var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
+            var fieldType = FieldType(field.Type, record.GenericNames, substitutions);
             var variable = "__field" + fields.Count.ToString(CultureInfo.InvariantCulture);
             var content = fieldType.IsOptional ? variable + ".Value" : variable;
             var check = string.Empty;
@@ -278,7 +284,7 @@ internal sealed partial class CSharpEmitter
         var schemas = call.TypeArguments.Select(type =>
         {
             var resolved = ResolveWrittenType(type, type.Span);
-            return QuoteString(JsonSchema(resolved, type.Span));
+            return CountContract(QuoteString(JsonSchema(resolved, type.Span)), type.Span);
         }).ToArray();
         var request = schemas.Length == 2 ? schemas[0] : "null";
         return EmitCoreFunction(call, operation, arguments, VelaType.Unit,
@@ -332,7 +338,7 @@ internal sealed partial class CSharpEmitter
 
         JsonObject Visit(VelaType current, TextSpan site, int depth)
         {
-            if (++nodes > 2048 || depth > 32)
+            if (++nodes > 2048 || depth > 32 || _sizeError is not null)
             {
                 if (nodes <= 2049)
                 {
@@ -382,6 +388,8 @@ internal sealed partial class CSharpEmitter
 
             if (_enums.TryGetValue(current.Name, out var choice) && !choice.IsAlgebraic)
             {
+                // Each field of the type has a node in memory for each member.
+                CountContract(choice.Syntax.Members.Sum(static member => member.Identifier.Text.Length + 16), site);
                 return new()
                 {
                     ["type"] = "string",
@@ -389,7 +397,7 @@ internal sealed partial class CSharpEmitter
                 };
             }
 
-            if (!_records.TryGetValue(current.Name, out var record) || !visiting.Add(current.ToString()))
+            if (!_records.TryGetValue(current.Name, out var record) || !visiting.Add(CSharpType(current)))
             {
                 Report("VEL3045", site, $"Unsupported or recursive JSON type {current}.",
                     "Use records that do not contain themselves, enums without data, lists, maps with Text keys and scalars.");
@@ -406,7 +414,7 @@ internal sealed partial class CSharpEmitter
                     Report("VEL3045", span, $"A public data contract cannot expose '{current.DisplayName}.{field.Identifier.Text}'.");
                 }
 
-                var fieldType = ResolveType(field.Type, record.GenericNames, field.Type.Span).Substitute(substitutions);
+                var fieldType = FieldType(field.Type, record.GenericNames, substitutions);
                 var name = field.Identifier.Text;
                 var schema = Visit(fieldType, field.Type.Span, depth + 1);
                 foreach (var attribute in field.Attributes ?? [])
@@ -429,7 +437,7 @@ internal sealed partial class CSharpEmitter
                 }
             }
 
-            visiting.Remove(current.ToString());
+            visiting.Remove(CSharpType(current));
             var result = new JsonObject
             {
                 ["title"] = current.DisplayName, ["type"] = "object", ["properties"] = properties, ["additionalProperties"] = false

@@ -16,9 +16,9 @@ namespace Vela.Backend;
 internal sealed partial class CSharpEmitter
 {
     // The end of the name of a copy. Until the whole program is written, the calls have a number between two characters that
-    // no other code has.
+    // no other code has: the copies of a recursive function use the two before it, and a text has it only as an escape.
     private const string ExpandedSuffix = "__velaExpanded";
-    private const char SiteMark = '\u0001';
+    private const char SiteMark = '\u0003';
 
     // The end of the operations of a list that .NET expands in every method. A body has two marks there, without a number.
     private const string ExpandedOperation = "Expanded";

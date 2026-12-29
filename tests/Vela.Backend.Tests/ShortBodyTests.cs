@@ -368,6 +368,21 @@ public sealed partial class ShortBodyTests
         _ = GeneratedProgram.RunBothWays(source);
     }
 
+    [Fact]
+    public void ARecursiveFunctionWithCopiesKeepsTheOperationsOfItsLists()
+    {
+        const string source = """
+            fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
+            fn walk(items: List<Int>, at: Int) -> Int { items.append(at); if at < 2 { return next(at); } return walk(items, at - 1) + walk(items, at - 2); }
+            fn main() -> Void { let items = List<Int>(); print(walk(items, 9)); print(items.count); for i in 0..3 { print(next(i)); } }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+
+        Assert.Contains("walk__velaLevel1(", generated, StringComparison.Ordinal);
+        Assert.Equal("Append", ListOperations(generated, "walk"));
+        _ = GeneratedProgram.RunBothWays(source);
+    }
+
     [Theory]
     [InlineData("var x = at >> 1; if at % 2 == 1 { x = x ^ 46080; } return x;", false)]
     [InlineData("var x = at; if at > 9 { x -= 9; } x += 1; return x;", false)]
@@ -901,7 +916,7 @@ public sealed partial class ShortBodyTests
     [Fact]
     public void ATextKeepsTheNamesThatTheCompilerGivesToTheCopies()
     {
-        const string text = "a__velaExpanded0_ b__velaExpanded( \u0001 \u00020\u0002";
+        const string text = "a__velaExpanded0_ b__velaExpanded( \u0003 \u00030\u0003";
         const string source = $$"""
             fn next(at: Int) -> Int { var after = at % 5; after += 1; return after; }
             fn walk(depth: Int) -> Int { for i in 0..next(depth) { print(next(i)); } if depth > 0 { print("{{text}}"); return walk(depth - 1); } return depth; }

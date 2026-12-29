@@ -5,7 +5,8 @@ namespace Vela.Core.Syntax;
 /// <summary>Gives the walks of a syntax tree a stack with room for its deepest level.</summary>
 /// <remarks>
 /// The walks are recursive, and a stack overflow ends the process. The parser limits the levels, but a thread of the pool
-/// has 1.5 MB, and 500 levels can need more. A program that people write stays on the current thread.
+/// has 1.5 MB, and 500 levels can need more. A program without deep code and with few default values that need an operation
+/// or a call stays on the current thread.
 /// </remarks>
 public static class DeepSyntax
 {
@@ -19,7 +20,7 @@ public static class DeepSyntax
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(walk);
-        if (root.Depth <= SafeDepth)
+        if (root.Depth + root.DefaultLevels <= SafeDepth)
         {
             return walk();
         }

@@ -86,7 +86,7 @@ internal sealed partial class CSharpEmitter
     private void EndBody(in BodyMark mark, params IEnumerable<SyntaxNode> code)
     {
         SummarizeBody(code);
-        if (mark.IsReusable && mark.Diagnostics == _diagnostics.Items.Count && mark.SharedUses == _sharedUses)
+        if (mark.IsReusable && _sizeError is null && mark.Diagnostics == _diagnostics.Items.Count && mark.SharedUses == _sharedUses)
         {
             _options.SyntaxCache!.Save(mark.Key, _written!.Summary, _writer.Since(mark.Start));
         }

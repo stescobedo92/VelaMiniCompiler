@@ -252,7 +252,7 @@ internal sealed partial class CSharpEmitter
         "try_parse_decimal" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Decimal]), [VelaType.Text], v => $"VelaTextOperations.TryParseDecimal({v[0]})"),
         "format_decimal" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Decimal, VelaType.Int], v => $"VelaTextOperations.FormatDecimal({v[0]}, {v[1]})"),
         "format_double" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Double, VelaType.Int], v => $"VelaTextOperations.FormatDouble({v[0]}, {v[1]})"),
-        "builder" => EmitCoreFunction(call, operation, arguments, VelaType.TextBuilder, [], _ => "new global::System.Text.StringBuilder()"),
+        "builder" => EmitCoreFunction(call, operation, arguments, VelaType.TextBuilder, [], _ => NewTextBuilder),
         _ => ReportUnknownCoreOperation(operation, "vela.core.text")
     };
 

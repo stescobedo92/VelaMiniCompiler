@@ -44,6 +44,200 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused, allowErrors: true);
     }
 
+    [Fact]
+    public void ABodyThatUsesALongConstantIsReusedWhileItsValueDoesNotChange()
+    {
+        static VelaSourceDocument[] Program(char first, char second, char local) =>
+        [
+            Unit("first.vela", $"const FIRST: Text = \"{new string(first, 200)}\";"),
+            Unit("second.vela", $"const SECOND: Text = \"{new string(second, 200)}\";"),
+            Unit("read.vela", "fn read() -> Text { return FIRST; }\nfn other() -> Text { return SECOND; }"),
+            Unit("local.vela", $"fn own() -> Text {{ const LOCAL = \"{new string(local, 200)}\"; return LOCAL; }}"),
+            Unit("main.vela", "fn main() -> Int { return 0; }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program('a', 'b', 'c'), cache, 0);
+
+        // The body that declares a long constant is always emitted, because the declaration is not a part of its code.
+        AssertSameAsClean(Program('a', 'b', 'c'), cache, 3);
+        AssertSameAsClean(Program('d', 'b', 'c'), cache, 2);
+        AssertSameAsClean(Program('d', 'c', 'c'), cache, 2);
+        AssertSameAsClean(Program('d', 'e', 'c'), cache, 2);
+    }
+
+    /// <summary>The conversion of a number has its position in the code, so a line before the constant changes what the body reads.</summary>
+    [Theory]
+    [InlineData("if true { 1.5f } else { 2.5 }")]
+    [InlineData("if true { 1.5f } else { if true { 1.5f } else { if true { 1.5f } else { if true { 1.5f } else { 2.5 } } } }")]
+    public void ABodyThatUsesAConvertedConstantIsNotReusedAfterTheConstantMoves(string value)
+    {
+        VelaSourceDocument[] Program(string before) =>
+        [
+            Unit("value.vela", $"{before}const LIMIT: Double = {value};"),
+            Unit("read.vela", "fn read() -> Double { return LIMIT; }"),
+            Unit("other.vela", "fn other() -> Int { return 1; }"),
+            Unit("main.vela", "fn main() -> Int { return 0; }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(string.Empty), cache, 0);
+        AssertSameAsClean(Program("\n\n"), cache, 2);
+        AssertSameAsClean(Program(string.Empty), cache, 2);
+    }
+
+    [Fact]
+    public void ABodyWithShortDefaultValuesInsideOtherOnesIsReused()
+    {
+        var program = $"{CodeSizeTests.NestedDefaults}\nfn view() -> Int {{ return button() + button(); }}\nfn main() -> Int {{ return view(); }}"
+            .ReplaceLineEndings("\n").Split('\n').Select(static (line, index) => Unit($"{index}.vela", line)).ToArray();
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(program, cache, 0);
+        AssertSameAsClean(program, cache, 6);
+    }
+
+    /// <summary>Only the first call reports the error, so the body of the second one has to report it when the first one is not there.</summary>
+    [Fact]
+    public void ABodyWithAWrongDefaultValueIsNotReused()
+    {
+        static VelaSourceDocument[] Program(string first) =>
+        [
+            Unit("next.vela", "fn next(value: Int = missing) -> Int { return value; }"),
+            Unit("first.vela", $"fn first() -> Int {{ return {first}; }}"),
+            Unit("second.vela", "fn second() -> Int { return next(); }"),
+            Unit("main.vela", "fn main() -> Int { return 0; }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("next()"), cache, 0, allowErrors: true);
+        AssertSameAsClean(Program("1"), cache, 1, allowErrors: true);
+    }
+
+    /// <summary>The first call also reports a problem that depends on its arguments, and another error can hide it.</summary>
+    [Theory]
+    [InlineData("fn next(value: Int, part: Int = 10 / (value - 1)) -> Int { return part; }", "next(1)")]
+    [InlineData("fn next(value: Int, part: Int = value + unknown) -> Int { return part; }", "next(2)")]
+    public void ABodyWithAProblemInADefaultValueIsNotReused(string declaration, string call)
+    {
+        VelaSourceDocument[] Program(string first) =>
+        [
+            Unit("first.vela", $"fn first() -> Int {{ return {first}; }}"),
+            Unit("main.vela", "fn main() -> Int { return shifted(2) + third(); }"),
+            Unit("shifted.vela", $"fn shifted(value: Int) -> Int {{ return value + {call}; }}"),
+            Unit("third.vela", $"fn third() -> Int {{ return {call}; }}"),
+            Unit("next.vela", declaration)
+        ];
+
+        foreach (var steps in new[] { new[] { "missing", "missing", "1" }, [call, "1", call], ["1", call, "missing"] })
+        {
+            var cache = new VelaSyntaxCache();
+            foreach (var step in steps)
+            {
+                AssertSameAsClean(Program(step), cache, reused: null, allowErrors: true);
+            }
+        }
+    }
+
+    /// <summary>A default value fails at its own position, and the code of each call has it.</summary>
+    [Theory]
+    [InlineData("fn next(part: Int, value: Int = 10 / part) -> Int { return value; }", "next(PART)")]
+    [InlineData("fn next(part: Int, value: Int = 1 + other(part)) -> Int { return value; } fn other(part: Int, value: Int = 10 / part) -> Int { return value; }", "next(PART)")]
+    [InlineData("record Next { part: Int; fn read(part: Int, value: Int = 10 / part) -> Int { return value; } }", "Next(1).read(PART)")]
+    [InlineData("class Next(part: Int, value: Int = 10 / part) { fn read() -> Int { return value; } }", "Next(PART).read()")]
+    [InlineData("class Next() { fn read(part: Int, value: Int = 10 / part) -> Int { return value; } }", "Next().read(PART)")]
+    [InlineData("struct Next { part: Int; fn read(part: Int, value: Int = 10 / part) -> Int { return value; } }", "Next(1).read(PART)")]
+    [InlineData("interface Next { fn read(part: Int, value: Int = 10 / part) -> Int; } class Last() implements Next { fn read(part: Int, value: Int = 10 / part) -> Int { return value; } } fn last() -> Next { return Last(); }", "last().read(PART)")]
+    public void ABodyIsNotReusedWhenADefaultValueMoves(string declaration, string call)
+    {
+        var body = $"fn call(part: Int) -> Int {{ return {call.Replace("PART", "part", StringComparison.Ordinal)}; }}";
+        var cache = new VelaSyntaxCache();
+        foreach (var space in new[] { string.Empty, "\n\n", "  " })
+        {
+            AssertSameAsClean([Unit("next.vela", space + declaration), Unit("call.vela", body), Unit("main.vela", "fn main() -> Int { return call(1); }")], cache, reused: null);
+        }
+
+        AssertSameAsClean([Unit("other.vela", declaration), Unit("call.vela", body), Unit("main.vela", "fn main() -> Int { return call(1); }")], cache, reused: null);
+    }
+
+    /// <summary>A literal cannot fail, so the body of a call does not change when its declaration moves.</summary>
+    [Fact]
+    public void ABodyIsReusedWhenALiteralDefaultValueMoves()
+    {
+        static VelaSourceDocument[] Program(string space) =>
+        [
+            Unit("next.vela", space + "class Next(value: Int = 1) { fn read() -> Int { return value; } }"),
+            Unit("main.vela", "fn main() -> Int { return Next().read(); }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(string.Empty), cache, 0);
+        AssertSameAsClean(Program("\n\n"), cache, 1);
+    }
+
+    [Fact]
+    public void AReusedBodyDoesNotHideTheContractsOfTheProgram()
+    {
+        var fields = string.Join(' ', Enumerable.Range(0, 18).Select(static index => $"field{index}: TYPE;"));
+        VelaSourceDocument[] Program(int calls, int others) =>
+        [
+            Unit("types.vela", $"record Wide {{ {fields.Replace("TYPE", "Middle", StringComparison.Ordinal)} }} record Middle {{ {fields.Replace("TYPE", "Small", StringComparison.Ordinal)} }} record Small {{ a: Int; b: Int; c: Int; d: Int; }}"),
+            Unit("first.vela", $"include vela.core.yaml as yaml;\nfn first(text: Text) -> Void {{ {Calls(calls)} }}"),
+            Unit("second.vela", $"include vela.core.yaml as yaml;\nfn second(text: Text) -> Void {{ {Calls(others)} }}"),
+            Unit("main.vela", "fn main() -> Int { return 0; }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(40, 1), cache, 0);
+        AssertSameAsClean(Program(40, 40), cache, 1, allowErrors: true);
+
+        static string Calls(int count) => string.Concat(Enumerable.Range(0, count).Select(static index => $"let _value{index} = yaml.deserialize<Wide>(text); "));
+    }
+
+    [Fact]
+    public void AReusedBodyDoesNotHideTheTextsThatTheCompilerJoins()
+    {
+        static VelaSourceDocument[] Program(string second) =>
+        [
+            Unit("part.vela", $"const PART: Text = \"{new string('x', 2_000_000)}\";"),
+            Unit("first.vela", "fn first() -> Text { return PART + PART; }"),
+            Unit("second.vela", $"fn second() -> Text {{ return {second}; }}"),
+            Unit("main.vela", "fn main() -> Int { return 0; }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program("PART"), cache, 0);
+        AssertSameAsClean(Program("PART + PART"), cache, 1);
+        AssertSameAsClean(Program("PART + PART + \"!\""), cache, 1, allowErrors: true);
+    }
+
+    /// <summary>After the error of <c>VEL3055</c> the code of the other bodies is not complete, although they do not change.</summary>
+    [Fact]
+    public void ABodyIsNotReusedAfterTheProgramNeededTooMuchCode()
+    {
+        static VelaSourceDocument[] Program(int uses, char text) =>
+        [
+            Unit("type.vela", $"record {new string('N', 8000)} {{ value: Int; }}"),
+            Unit("many.vela", $"fn many(a: {new string('N', 8000)}) -> Void {{ {string.Concat(Enumerable.Range(0, uses).Select(static index => $"let _a{index} = a; "))} }}"),
+            Unit("one.vela", $"fn one(a: {new string('N', 8000)}) -> Int {{ return a.value; }}"),
+            Unit("large.vela", $"const LARGE: Text = \"{new string('x', text == 'x' ? 4_000_000 : 1)}\" + \"{new string(text, text == 'x' ? 4_000_000 : 1)}!\";"),
+            Unit("joined.vela", $"const JOINED: Text = \"{new string('j', 300)}\" + \"{new string('k', 300)}\";"),
+            Unit("read.vela", "fn read() -> Text { return JOINED; }"),
+            Unit("main.vela", "fn main() -> Int { return 0; }")
+        ];
+
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(uses: 600, text: 'y'), cache, 0, allowErrors: true);
+        AssertSameAsClean(Program(uses: 300, text: 'y'), cache, 0);
+
+        // The body of 'one' is short, but the program is only correct when every body with long code is counted again.
+        AssertSameAsClean(Program(uses: 300, text: 'y'), cache, 2);
+        AssertSameAsClean(Program(uses: 600, text: 'y'), cache, 2, allowErrors: true);
+
+        cache = new VelaSyntaxCache();
+        AssertSameAsClean(Program(uses: 1, text: 'x'), cache, 0, allowErrors: true);
+        AssertSameAsClean(Program(uses: 1, text: 'y'), cache, 0);
+    }
+
     [Theory]
     [InlineData("enum Mode { Fast, Slow }", "enum Mode { Fast, Slow(delay: Int) }", 4)]
     [InlineData("fn key_of(value: Int) -> Int { return -value; }", "fn key_of(value: Int) -> Text { return \"a\"; }", 3)]
@@ -522,13 +716,14 @@ public sealed class DeclarationCacheTests : IDisposable
         return program;
     }
 
-    private static void AssertSameAsClean(VelaSourceDocument[] program, VelaSyntaxCache cache, int reused, bool allowErrors = false)
+    /// <param name="reused">How many bodies the second compilation has to take from the cache, or null when it does not matter.</param>
+    private static void AssertSameAsClean(VelaSourceDocument[] program, VelaSyntaxCache cache, int? reused, bool allowErrors = false)
     {
         var clean = VelaCompiler.Compile(program);
         var cached = VelaCompiler.Compile(program, options: new VelaCompileOptions { SyntaxCache = cache });
         Assert.True(allowErrors || !clean.HasErrors, string.Join("\n", clean.Diagnostics));
         Assert.Equal(clean.Diagnostics, cached.Diagnostics);
         Assert.Equal(clean.GeneratedSource, cached.GeneratedSource);
-        Assert.Equal(reused, cache.ReusedFunctions);
+        Assert.Equal(reused ?? cache.ReusedFunctions, cache.ReusedFunctions);
     }
 }
