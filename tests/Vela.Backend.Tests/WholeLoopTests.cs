@@ -159,7 +159,7 @@ public sealed class WholeLoopTests
             try { print(work(values, start, m, from, to)); } catch VelaRuntimeException error { print(error.message); }
         }
         fn main() -> Void {
-            for count in [0, 1, 63, 64, 65, 127, 128, 200] { attempt(count, 1000L, 999, 0L, {{type}}(5), {{type}}(12), 0, count); }
+            for count in [0, 1, 15, 16, 17, 19, 20, 63, 64, 65, 67, 68, 127, 128, 200] { attempt(count, 1000L, 999, 0L, {{type}}(5), {{type}}(12), 0, count); }
             for special in [-1L, 255L, 256L, 65536L, 1000003L, 2147483647L, -2147483648L] {
                 for place in [0, 63, 64, 130, 199] { attempt(200, 100L, place, special, {{type}}(0), {{type}}(3), 0, 200); }
             }
@@ -190,7 +190,7 @@ public sealed class WholeLoopTests
     [InlineData("total += (values[i] / 3 ^ 5) & 1023", true)]
     [InlineData("total += values[i] * values[i]", true)]
     [InlineData("total += values[i] - 50", true)]
-    [InlineData("total += -values[i] | 1", false)]
+    [InlineData("total += -values[i] / 3", false)]
     [InlineData("total += 1000 / values[i]", false)]
     [InlineData("total += values[i] % m", false)]
     [InlineData("total += ((values[i] + m) & m) % 7", false)]
@@ -219,6 +219,119 @@ public sealed class WholeLoopTests
                 }
             }
         }
+    }
+
+    [Theory]
+    [InlineData("Int", "value", "0", "Int addition")]
+    [InlineData("Int", "value * 3", "0", "Int multiplication")]
+    [InlineData("Int", "value % 7 + 1", "2147483600", "Int addition")]
+    [InlineData("Int", "4 - value", "2147483640", "Int addition")]
+    [InlineData("Int", "value - 4", "-2147483640", "Int addition")]
+    [InlineData("Int", "value - 4", "1073741800", "Int subtraction")]
+    [InlineData("Long", "value", "9223372036854775800L", "Long addition")]
+    [InlineData("Long", "4L - value", "9223372036854775800L", "Long addition")]
+    [InlineData("Long", "value * value", "0L", "Long multiplication")]
+    public void AShortRowFailsInTheSameElementAsBefore(string type, string added, string start, string operation)
+    {
+        // Each row has a special number in one of its places.
+        var most = type == "Int" ? "2147483647" : "9223372036854775807L";
+        var source = $$"""
+            fn work(row: List<{{type}}>, start: {{type}}) -> {{type}} { var total = start; for value in row { total += {{added}}; } return total; }
+            fn indexed(rows: List<List<{{type}}>>, start: {{type}}) -> {{type}} {
+                var total = start;
+                for r in 0..rows.count { for i in 0..rows[r].count { total += {{added.Replace("value", "rows[r][i]", StringComparison.Ordinal)}}; } }
+                return total;
+            }
+            fn main() -> Void {
+                for count in [12, 15, 16, 18, 24, 35, 63, 70, 100] {
+                    for place in 0..count + 1 {
+                        for special in [{{most}}, -{{most}} - {{type}}(1), {{type}}(-1), {{type}}(500000)] {
+                            let list = List<{{type}}>();
+                            for i in 0..count { list.append(if i == place { special } else { {{type}}(i % 9) }); }
+                            let rows = List<List<{{type}}>>();
+                            rows.append(list);
+                            rows.append(list);
+                            try { print(work(list, {{start}})); } catch VelaRuntimeException error { print(error.message); }
+                            try { print(indexed(rows, {{start}})); } catch VelaRuntimeException error { print(error.message); }
+                        }
+                    }
+                }
+            }
+            """;
+        Assert.Equal(3, GeneratedProgram.Generate(source, optimize: true).Split("VelaWholes.Add(").Length);
+        Assert.Contains(operation, GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Int", "Long", "Long(value)", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Long", "Long(value) * 60L", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Long", "Long(value) * Long(value)", -(1L << 27), (1L << 27) - 1, 16)]
+    [InlineData("Int", "Long", "Long(value) * Long(value) * Long(value)", -(1L << 15), (1L << 15) - 1, 32)]
+    [InlineData("Int", "Long", "Long(value * value)", -(1L << 15), (1L << 15) - 1, 16)]
+    [InlineData("Int", "Long", "Long(value ^ 5)", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Int", "value", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Int", "-value", -(1L << 30), (1L << 30) - 1, 16)]
+    [InlineData("Int", "Int", "value * 3", -(1L << 29), (1L << 29) - 1, 16)]
+    [InlineData("Int", "Int", "value * value", -(1L << 15), (1L << 15) - 1, 16)]
+    [InlineData("Int", "Int", "value * value * value", -1024, 1023, 16)]
+    [InlineData("Int", "Int", "value * 2 - 1000000000", -(1L << 29), (1L << 29) - 1, 16)]
+    [InlineData("Int", "Int", "value - 2000000000", -(1L << 27), int.MaxValue - (1L << 27), 32)]
+    [InlineData("Int", "Int", "value & 255", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Int", "value ^ 5", int.MinValue, int.MaxValue, 16)]
+    [InlineData("Int", "Int", "Int(Long(value) * Long(value) % 1000L)", -(1L << 15), (1L << 15) - 1, 32)]
+    [InlineData("Int", "Int", "Int((Long(value) * 31L + 7L) * 31L & 1023L)", -(1L << 26), (1L << 26) - 1, 32)]
+    [InlineData("Int", "Int", "Int((Long(value) * 1000L + 7L) * 31L & 134217727L)", -(1L << 21), (1L << 21) - 1, 32)]
+    [InlineData("Int", "Int", "value * value % 1000", -(1L << 15), (1L << 15) - 1, 16)]
+    [InlineData("Int", "Int", "1000 - value * value", -(1L << 15), (1L << 15) - 1, 16)]
+    [InlineData("Int", "Int", "(value ^ 5) / 3", 0, int.MaxValue, 32)]
+    [InlineData("Int", "Int", "value % 7 + 1", 0, int.MaxValue, 32)]
+    [InlineData("Int", "Int", "value % 7 - value", 0, int.MaxValue, 32)]
+    [InlineData("Long", "Long", "value", -(1L << 55), (1L << 55) - 1, 16)]
+    [InlineData("Long", "Long", "value & 255L", long.MinValue, long.MaxValue, 16)]
+    [InlineData("Long", "Long", "value ^ 255L", -(1L << 55), (1L << 55) - 1, 16)]
+    [InlineData("Long", "Long", "-value | 1L", -(1L << 54), (1L << 54) - 1, 16)]
+    [InlineData("Long", "Long", "value * 60L", int.MinValue, int.MaxValue, 32)]
+    [InlineData("Long", "Long", "value * value", -(1L << 27), (1L << 27) - 1, 32)]
+    [InlineData("Long", "Long", "value / 3L", 0, int.MaxValue, 32)]
+    public void AFunctionAllowsAsManyNumbersAsItCan(string element, string total, string added, long least, long greatest, int count)
+    {
+        var source = $$"""
+            fn work(values: Array<{{element}}>) -> {{total}} { var total = {{(total == "Long" ? "0L" : "0")}}; for value in values { total += {{added}}; } return total; }
+            fn main() -> Void { print(work(Array<{{element}}>(20))); }
+            """;
+        var code = GeneratedProgram.Generate(source, optimize: true);
+        Assert.Contains($"LeastArgument => {least}L;", code, StringComparison.Ordinal);
+        Assert.Contains($"GreatestArgument => {greatest}L;", code, StringComparison.Ordinal);
+        Assert.Contains($"LeastCount => {count};", code, StringComparison.Ordinal);
+    }
+
+    /// <summary>The least Int is an Int also when it is written with an L, so these operations can leave an Int.</summary>
+    [Theory]
+    [InlineData("total += (value - -2147483648L) & 255;", "Int subtraction")]
+    [InlineData("total += ((0 - value) + (0 - -2147483648L)) & 255;", "Int subtraction")]
+    [InlineData("total += (value & 1) - ((-(-2147483648L)) & 3);", "Int negation")]
+    [InlineData("total += (value & 1) + ((value - 2147483600) & 3);", "Int subtraction")]
+    [InlineData("total += (value * value & 1) + (((value & 2147483647) + 1) & 3);", "Int addition")]
+    [InlineData("total += (((value & 1431655765) | (value & 715827882)) + 1) & 3;", "Int addition")]
+    [InlineData("total += (((value & 1431655765) ^ (value & 715827882)) + 1) & 3;", "Int addition")]
+    public void AnOperationThatLeavesAnIntFails(string statement, string operation)
+    {
+        var source = $$"""
+            fn work(values: Array<Int>) -> Int { var total = 0; for value in values { {{statement}} } return total; }
+            fn main() -> Void {
+                for count in [1, 16, 60, 64, 200] {
+                    for first in [0, -1, -500] {
+                        for last in [first, 2147483647] {
+                            let values = Array<Int>(count);
+                            for i in 0..count { values[i] = first + i; }
+                            values[count - 1] = last;
+                            try { print(work(values)); } catch VelaRuntimeException error { print(error.message); }
+                        }
+                    }
+                }
+            }
+            """;
+        Assert.Contains(operation, GeneratedProgram.RunBothWays(source), StringComparison.Ordinal);
     }
 
     [Theory]

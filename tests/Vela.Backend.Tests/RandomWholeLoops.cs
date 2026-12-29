@@ -43,16 +43,16 @@ internal sealed class RandomWholeLoops(int seed)
                 return result;
             }
 
-            fn ints(count: Int, seed: Int, most: Int, place: Int, special: Int) -> Array<Int> {
+            fn ints(count: Int, seed: Int, most: Int, less: Int, place: Int, special: Int) -> Array<Int> {
                 let result = Array<Int>(count);
-                for i in 0..count { result[i] = Int((Long(i) * 7919L + Long(seed) * 104729L) % Long(most)); }
+                for i in 0..count { result[i] = Int((Long(i) * 7919L + Long(seed) * 104729L) % Long(most)) - less; }
                 if place < count { result[place] = special; }
                 return result;
             }
 
-            fn longs(count: Int, seed: Int, most: Long, place: Int, special: Long) -> Array<Long> {
+            fn longs(count: Int, seed: Int, most: Long, less: Int, place: Int, special: Long) -> Array<Long> {
                 let result = Array<Long>(count);
-                for i in 0..count { result[i] = (Long(i) * 7919L + Long(seed) * 104729L) % most; }
+                for i in 0..count { result[i] = (Long(i) * 7919L + Long(seed) * 104729L) % most - Long(less); }
                 if place < count { result[place] = special; }
                 return result;
             }
@@ -150,8 +150,8 @@ internal sealed class RandomWholeLoops(int seed)
             };
             var special = Pick(["3", "255", "256", "-1", "-2147483648", "2147483647"]);
             var values = item == "Long"
-                ? $"longs({count}, {_random.Next(50)}, {Pick(["256L", "900000000000L"])}, {_random.Next(length * 3)}, {special}L)"
-                : $"ints({count}, {_random.Next(50)}, {Pick(["256", "256", "2000000000"])}, {_random.Next(length * 3)}, {special})";
+                ? $"longs({count}, {_random.Next(50)}, {Pick(["256L", "900000000000L"])}, 0, {_random.Next(length * 3)}, {special}L)"
+                : $"ints({count}, {_random.Next(50)}, {Pick(["256", "256", "2000000000"])}, 0, {_random.Next(length * 3)}, {special})";
             values = item == "UInt" ? $"uints_of({values})" : isList ? (item == "Long" ? $"longs_list({values})" : $"list_of({values})") : values;
             var from = _random.Next(4) == 0 ? _random.Next(-1, 9) : 0;
             var to = length - (_random.Next(3) == 0 ? _random.Next(-1, 9) : 0);
@@ -189,16 +189,17 @@ internal sealed class RandomWholeLoops(int seed)
         Line(1, $"let w = {Pick(["12L", "-5L", "4000000000L", "9000000000000000000L"])};");
         for (var call = 0; call < 6; call++)
         {
-            var length = _random.Next(5) == 0 ? _random.Next(70) : _random.Next(64, 400);
+            var length = _random.Next(3) == 0 ? _random.Next(70) : _random.Next(64, 400);
             var special = item == "Long"
                 ? Pick(["5", "-1", "2147483648", "4294967296", "9223372036854775807", "-9223372036854775807"])
                 : Pick(["5", "-1", "46341", "2147483647", "-2147483648", "65536"]);
             var most = Pick(["100", "1000", "30000", "2000000000", item == "Long" ? "4000000000000000000" : "2147483647"]);
+            var less = Pick(["0", "0", "50", "1000", "1000000000"]);
             var values = item == "Long"
-                ? $"longs({length}, {_random.Next(50)}, {most}L, {_random.Next(length * 2 + 1)}, {special}L)"
-                : $"ints({length}, {_random.Next(50)}, {most}, {_random.Next(length * 2 + 1)}, {special})";
+                ? $"longs({length}, {_random.Next(50)}, {most}L, {less}, {_random.Next(length * 2 + 1)}, {special}L)"
+                : $"ints({length}, {_random.Next(50)}, {most}, {less}, {_random.Next(length * 2 + 1)}, {special})";
             values = collection == "List" ? (item == "Long" ? $"longs_list({values})" : $"list_of({values})") : values;
-            var start = total == "Long" ? Pick(["0L", "7L", "9223372036854775000L", "-9223372036854775000L", "4611686018427387000L"]) : Pick(["0", "-7", "2147480000", "-2147483648"]);
+            var start = total == "Long" ? Pick(["0L", "7L", "9223372036854775000L", "-9223372036854775000L", "4611686018427387000L"]) : Pick(["0", "-7", "2147480000", "-2147483648", "1073741000", "-1073741000"]);
             var from = _random.Next(4) == 0 ? _random.Next(-1, 9) : 0;
             var to = length - (_random.Next(3) == 0 ? _random.Next(-1, 9) : 0);
             var function = kind == 0 ? $", fn(x: {item}) -> {total} {{ return {Value(item, total, "x", 3)}; }}" : string.Empty;
@@ -226,9 +227,10 @@ internal sealed class RandomWholeLoops(int seed)
         var suffix = type == "Long" ? "L" : string.Empty;
         if (depth == 0 || _random.Next(5) == 0)
         {
+            // The least Int is not a Long, also when it is written with an L.
             return _random.Next(5) switch
             {
-                0 => $"{Pick(["1", "2", "7", "10", "255", "1000003"])}{suffix}",
+                0 => Pick([$"1{suffix}", $"2{suffix}", $"7{suffix}", $"10{suffix}", $"255{suffix}", $"1000003{suffix}", type == "Long" ? "Long(-2147483648)" : "-2147483648"]),
                 1 => type == "Long" ? "w" : "m",
                 _ => read
             };
