@@ -20,7 +20,7 @@
 
 ### Performance
 
-- `print($"...")` writes the line without creating its text first. When the output goes to a file or to another program, printing many lines with a few values takes 10 to 25% less time, and lines of thousands of characters take 15 to 50% less. A function that calls itself and rarely prints a line of more than four parts takes up to 40% less.
+- `print($"...")` writes the line without creating its text first. When the output goes to a file or to another program, printing many lines with a few values takes 10 to 25% less time, and lines of thousands of characters up to 50% less. A function that calls itself and rarely prints a line of more than four parts takes up to 40% less.
 - Printing many lines to a file or to another program takes about 80% less time. On Linux, 500,000 lines take 65 ms instead of 300 to a file, and 65 instead of 400 to another program. On Windows they take 50 instead of 810, and 50 instead of 395.
 - Comparing two structs with `==` or `!=` takes 1 to 3 ns when the fields are `Int`, `Long` or `Double`, and 3 to 5 ns with short texts. It took 12 to 130 ns in a native program, and up to 200 ns in one that needs .NET.
 - A product of two `Long` takes about 60% less time in a native program for x64 built without `--cpu`. It still fails in the same place when the result does not fit.
