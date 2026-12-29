@@ -60,10 +60,21 @@ limits of one account and gives it others.
 
 The limits of an account do not stop someone who can create many accounts. When
 registration is open, only `MaxTotalBytes` and `MaxSignedListBytes` protect the
-disk and the clients. An entry of the signed list takes 140 to 310 bytes, depending
+disk and the clients from packages. An entry of the signed list takes 140 to 310 bytes, depending
 on the length of the name, so 16 MiB hold at least 50,000 versions. When one of
 these two is reached, nobody can publish until you raise it or remove something.
 Imports ignore the limits of the account, but not these two.
+
+An account can report each package to the administrators once, and a new report takes
+the place of its previous one. The registry keeps 50 reports of each account and 5,000 in
+total, for 180 days. They take at most 60 MB, which `MaxTotalBytes` does not count. With
+5,000, a new report takes the place of the oldest one of the account that has the most, so
+a few accounts cannot leave the others without a place, and nobody loses their only
+report. An account that has about as many as that one gets `registry_full` instead, and the
+log has a warning. An account without reports gets it only when thousands of accounts have
+one each. Then close the registration and remove those accounts with
+[`disable-account`](#removal), which also removes their reports. A registry that already
+had more than 5,000 before the limit keeps them until they are 180 days old.
 
 ## Configure publication {#configure-publication}
 
@@ -137,17 +148,21 @@ the operator of the server can [remove one](#removal).
 - Ten wrong two-factor codes block the account for every network, because whoever
   sends them knows the password.
 - Two-factor authentication uses time-based codes, with ten recovery codes that
-  work once. A code cannot be used twice.
+  work once. A code cannot be used twice. The clock of the phone can be up to 30
+  seconds wrong in each direction.
 - A session ends 14 days after its last use, and 30 days after the sign-in at the
   latest. It is in a `Secure`, `HttpOnly` and `SameSite=Strict` cookie. A request
   that uses the cookie to change something must come from the site's own origin.
-- An account can have 50 sessions, and one more sign-in ends the oldest. The person
-  can [see their sessions and end one](#sessions).
+- A sign-in ends the session that the browser already had. An account can have 50
+  sessions, and one more sign-in ends the oldest. The person can
+  [see their sessions and end one](#sessions).
 - API keys and sessions are random, and the database has only their hashes. The
   log never contains them.
 - Creating an API key needs the password again when more than ten minutes passed
   since the sign-in. Changing the password closes the other sessions and deletes the
   API keys, unless the person keeps the keys. `reset-password` always deletes them.
+- The password that a request needs again also gives the session a new token, so a copy
+  of its cookie stops working.
 - Starting two-factor authentication needs the password in the same case, and stopping
   it always needs the password and a code. Both close the other sessions.
 - After any of these changes, the server refuses the sign-ins and requests that began
@@ -170,14 +185,61 @@ server does not store it. To end all the others, change the password.
 
 ### Your part {#account-risks}
 
-Two points need your attention:
+Four points need your attention:
 
+- Serve only the registry and its site under the name of `Registry__PublicUrl`. A page of
+  another application on that name could use the session of whoever visits it.
 - The keys that encrypt two-factor secrets are in the `protection` directory of
   the data, without encryption of their own. Protect the data directory and its
   backups as you would protect a password database.
 - The registration form cannot send a confirmation email. When an address is
   already in use, the answer is neutral, but it is not the answer of a new
   account. Keep registration closed if that matters to you.
+- Somebody who loses the phone and the recovery codes needs `reset-password` with
+  `--disable-two-factor`. Before you run it, check who asks, with a call or in person and as
+  carefully as when you gave them the account. A message from their email address is not
+  enough, because whoever took the mailbox can send it.
+
+## What the server stores {#stored-data}
+
+These are all the data about people and all the secrets that the server stores, from the
+most to the least sensitive:
+
+| Level | Data | Where it is and who can read it |
+| --- | --- | --- |
+| Secret | Passwords, session tokens, API keys and recovery codes | Only their hashes are in the database |
+| Secret | Secrets of two-factor authentication | In the database, encrypted with the keys of the `protection` directory |
+| Secret | The keys of `protection`, and the targets key | In files that only the service needs to read. The targets key is not in the data directory or in the backups |
+| Personal | Email addresses | In the database, without encryption. The API shows each one only to its own account |
+| Personal | The addresses that clients connect from | Only in the [log](#security-log). You decide who reads it and for how long you keep it |
+| Internal | Reports about packages, reserved prefixes, limits of the accounts and the history of `audit` | In the database. Administrators read the first two through the API, and the operator reads the others with a command |
+| Internal | Names, scopes and dates of API keys, dates of sessions, and invitations | In the database. The API shows them to the account, and invitations also to the owners of the package |
+| Public | Names of accounts and their profiles, packages, owners and download counts | Anyone can read them. A download is counted without the address |
+
+No command deletes an account. `disable-account` closes it and keeps its name and its
+email address, so that nobody else can take the name.
+
+## Keys and algorithms {#cryptography}
+
+| Key or value | Algorithm | What it is for | How long it lasts |
+| --- | --- | --- | --- |
+| Root key, never on the server | ECDSA P-256 with SHA-256 | Signs the document that says which keys are valid | The document lasts one year. `renew-trust` signs the next one with the same key, or replaces it with `--new-root-key` |
+| Targets key | ECDSA P-256 with SHA-256 | Signs the list of packages | Until `renew-trust --new-targets-key` |
+| Keys of `protection` | AES-256 in CBC mode with HMAC-SHA-256 | Encrypt the secrets of two-factor authentication | The server creates a new one every 90 days, and a sign-in with a code encrypts the secret of that account again. The old ones read the secrets of the other accounts, so do not delete them |
+| Secret of two-factor authentication, 160 random bits | HMAC-SHA-1, the default of RFC 6238 and the only one that every authenticator app supports | Checks the six-digit codes | Until the person stops two-factor authentication |
+| Password | PBKDF2 with HMAC-SHA-512, 210,000 iterations and a random salt | Checks the password | The next sign-in updates a hash with fewer iterations |
+| Session token and API key, 256 random bits | SHA-256 | Finds the session or the key | 30 days at most for a session, one year at most for a key |
+| Recovery code, 140 random bits | SHA-256 | Replaces one six-digit code | One use |
+| Archive of a package | SHA-256 | Detects a file that changed | Always, because a version does not change |
+| Certificate and key for the proxy, only if you [add them](/guides/run-registry#internal-https) | The ones of your certificate: ECDSA P-256 in the guide | Encrypt the connection between the proxy and the server | The date of the certificate: 365 days in the guide |
+
+Each key is only for the purpose of its row. The three hashes of random values have no
+salt, because nobody can try so many values. The certificate and the key of the public
+address belong to your proxy, and the server does not have them.
+
+The recovery codes of 10 characters are the exception: older versions created them with
+50 random bits, and somebody with a copy of the database could find them. They still
+work. To replace them, stop two-factor authentication and start it again.
 
 ## Headers of the answers {#headers}
 
@@ -198,8 +260,9 @@ headers.
 
 ## Security log {#security-log}
 
-The server writes one line to its log, with the category
-`Vela.Registry.Server.SecurityLog`, for each of these events:
+The server writes one entry to its log for each of these events. A line with the time in
+UTC, the level and the category `Vela.Registry.Server.SecurityLog` goes before the line of
+the event:
 
 ```text
 signed-in account=ana key=- client=203.0.113.7 subject=-
@@ -209,14 +272,23 @@ refused code=invalid_credentials account=ana key=- client=198.51.100.9 request=P
 
 | Event | Recorded when |
 | --- | --- |
-| `account-registered`, `signed-in`, `signed-out`, `session-ended` | An account starts, or a session starts or ends |
+| `account-registered`, `signed-in`, `signed-out`, `session-ended` | An account starts, or a session starts or ends. A sign-in also ends the session that the browser had |
 | `password-changed`, `two-factor-enabled`, `two-factor-disabled` | The credentials change |
 | `profile-changed` | The public name, text or web site of an account changes |
 | `api-key-created`, `api-key-deleted` | An API key changes. The `subject` is its `id`, the one that the account sees |
 | `version-published`, `version-listed`, `version-unlisted`, `version-deprecated`, `deprecation-removed` | A version changes |
 | `owner-invited`, `owner-removed`, `invitation-accepted`, `invitation-declined` | The owners of a package change. Withdrawing an invitation is also `owner-removed` |
+| `package-reported` | Somebody reports a package. The text is only in the database |
 | `prefix-reserved`, `prefix-released` | An administrator changes a reserved prefix |
-| `refused` | A wrong password or code, an API key that is not valid, a change without a session, an action without permission, or a limit of attempts or of publication. `code` is the one of the answer |
+| `refused` | The server refuses a change. `code` is the one of the answer |
+
+A `refused` line has the level `Warning` for a wrong password or code, an API key that is
+not valid, a change without a session, an action without permission, and a limit. The
+others, such as data that is not valid, have the level `Information`. Their `detail` is
+`-` when something does not exist or a package is not valid, because what somebody typed
+can be an email address. A body that the server cannot read also has `account=-`, because
+the server looks for the session after it. An address, a method or a type of content that
+the server does not have changes nothing and is not recorded.
 
 `key` is the `id` of the API key that made the request, and `client` is the address
 that the server sees, so set `TrustedProxies` if you have a proxy. Passwords, codes,
@@ -224,9 +296,10 @@ tokens, keys and email addresses are never in the log. A refused sign-in of an a
 that does not exist has `account=-`, because some people type their password in the
 field of the name.
 
-Refused reads and requests above the general limits per minute are not recorded, because
-they can be repeated many times: look for them in the log of your proxy. What is left
-can still grow with many addresses, so limit the size of the log, as
+Refused reads are not recorded, because they can be repeated many times: look for them in
+the log of your proxy. Of the requests above the general limits, the log has ten for each
+minute at most, and the next one says how many are missing. What is left can still grow
+with many addresses, so limit the size of the log, as
 [the example](/guides/run-registry#server) does. Then many refused requests push the
 older events out: to keep them as evidence, send the log to another system.
 
@@ -243,7 +316,7 @@ works:
 | --- | --- |
 | `remove-version NAME VERSION` | One version |
 | `remove-package NAME` | Every version, and blocks the name |
-| `disable-account HANDLE` | Every version that the account published, its sessions and its API keys. The account cannot sign in |
+| `disable-account HANDLE` | Every version that the account published, its sessions, its API keys and its reports. The account cannot sign in |
 
 Without `--yes` they only say what they would remove. `--reason TEXT` goes to the
 history that `audit` shows. The files and the entries of the signed list disappear
