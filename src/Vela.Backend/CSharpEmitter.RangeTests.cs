@@ -35,10 +35,10 @@ internal sealed partial class CSharpEmitter
         // The conditions of a chain are on the left: ((ready && x >= 0) && x < width).
         if (_optimize && left.Joined is { } before && before.Operation == operation && RangeTest(operation, before.Last, right) is { } last)
         {
-            return Join(before.First, last, binary, LoopFlow.CanAlwaysRun(before.LastSyntax) && LoopFlow.CanAlwaysRun(binary.Right));
+            return Join(before.First, last, binary, SyntaxShape.CanAlwaysRun(before.LastSyntax) && SyntaxShape.CanAlwaysRun(binary.Right));
         }
 
-        return Join(left, right, binary, LoopFlow.CanAlwaysRun(binary.Right));
+        return Join(left, right, binary, SyntaxShape.CanAlwaysRun(binary.Right));
     }
 
     /// <summary>Joins two conditions, which C# evaluates in the same order as Vela: the second one only runs when the first one does not decide.</summary>
@@ -119,7 +119,7 @@ internal sealed partial class CSharpEmitter
         return new ExpressionResult(VelaType.Bool, $"{number} {symbol} {limit}")
         {
             Sign = isInt ? () => $"VelaBranchless.{name}({number}, {limit})"
-                : left.Sign is { } one && right.Sign is { } other && LoopFlow.CanAlwaysRun(second.Left) ? () => $"({one()} {(isInside ? "&" : "|")} {other()})"
+                : left.Sign is { } one && right.Sign is { } other && SyntaxShape.CanAlwaysRun(second.Left) ? () => $"({one()} {(isInside ? "&" : "|")} {other()})"
                 : null
         };
 

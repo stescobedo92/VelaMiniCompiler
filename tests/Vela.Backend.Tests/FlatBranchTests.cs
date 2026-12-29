@@ -439,6 +439,125 @@ public sealed class FlatBranchTests
         Assert.Equal(isFlat ? 1 : 0, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
     }
 
+    [Theory]
+
+    // The next element that the loop reads depends on the first branch through the second one, which only has literals.
+    [InlineData("if d[at] >= 128 { size = 2; } else { size = 1; } if size == 1 { at += 1; } else { at += 2; }", 0)]
+    [InlineData("if d[at] >= 128 { size = 2; } else { size = 1; } if size == 2 { total += 1; } if size == 1 { at += 1; } else { at += 2; }", 1)]
+    [InlineData("if d[at] == d[at + 1] { size = 1; } else { size = 0; } total += size + 1; if size == 1 { at += 1; } at += 1;", 0)]
+
+    // Each branch decides the value that the other one tests.
+    [InlineData("if size == 1 { other = 200; } else { other = 100; } if d[at] < other { size = 1; } else { size = 0; } at += 1;", 0)]
+    [InlineData("if other > 2 { size = 1; } else { size = 0; } if size == 1 { other = 1; } else { other = d[at]; } at += 1;", 0)]
+
+    // The second branch depends on the first one, but nothing comes back.
+    [InlineData("if d[at] >= 128 { size = 2; } else { size = 1; } if size == 1 { total += 1; } at += 1;", 2)]
+
+    // With a call, the second branch keeps its jump, so the next iteration does not wait for the first one.
+    [InlineData("if d[at] >= 128 { size = 2; } else { size = 1; } if size == 1 { show(at); at += 1; } else { at += 2; }", 1)]
+    public void ABranchCanDecideWhatTheNextIterationReads(string body, int flat)
+    {
+        var source = $$"""
+            fn show(at: Int) -> Void { print(at); }
+
+            fn run(d: Array<Int>) -> Text {
+                var at = 0;
+                var size = 0;
+                var other = 0;
+                var total = 0;
+                while at < d.length - 2 { {{body}} }
+                return $"{at} {size} {other} {total}";
+            }
+
+            fn main() -> Void {
+                let d = Array<Int>(40);
+                for i in 0..40 { d[i] = i * i * 91 % 256; }
+                print(run(d));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+
+        // Some optimizations write the loop more than once.
+        var copies = GeneratedProgram.Generate(source, optimize: true).Split('\n').Count(static line => line.Contains("while (", StringComparison.Ordinal));
+        Assert.Equal(flat * copies, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Theory]
+    [InlineData("if bill.total > limit { total += bill.total; }")]
+    [InlineData("if bill.count > limit { count += 1; }")]
+    public void AFieldAndAVariableWithTheSameNameAreNotTheSame(string branch)
+    {
+        var source = $$"""
+            class Bill(start: Int) { var total: Int = start; var count: Int = start / 2; }
+
+            fn run(bills: List<Bill>, limit: Int) -> Text {
+                var total = 0;
+                var count = 0;
+                for bill in bills { {{branch}} }
+                return $"{total} {count}";
+            }
+
+            fn main() -> Void {
+                let bills = List<Bill>();
+                for i in 0..20 { bills.append(Bill(i * 7 % 13)); }
+                print(run(bills, 3));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.NotEqual(0, CountFlat(GeneratedProgram.Generate(source, optimize: true)));
+    }
+
+    [Theory]
+
+    // It goes the same way until the top.
+    [InlineData("if h[at + 1] > h[at] { at += 1; } else { at -= 1; }", false)]
+
+    // Nobody can guess which one of two children is the largest.
+    [InlineData("if h[at + 1] > h[at] { at += 1; } at = at * 2 % 30;", true)]
+    [InlineData("let left = at * 2 % 30; if h[left + 1] > h[left] { at = left + 1; } else { at = left; }", true)]
+    public void AWalkOverNeighboursKeepsItsJump(string step, bool isFlat)
+    {
+        var source = $$"""
+            fn run(h: Array<Int>) -> Int {
+                var at = 9;
+                for i in 0..8 { {{step}} }
+                return at;
+            }
+
+            fn main() -> Void {
+                let h = Array<Int>(40);
+                for i in 0..40 { h[i] = i * i * 91 % 256; }
+                print(run(h));
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(isFlat, CountFlat(GeneratedProgram.Generate(source, optimize: true)) > 0);
+    }
+
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(60, false)]
+    public void ALoopWithManyCallsInsideOthersKeepsItsJumps(int depth, bool isFlat)
+    {
+        // The arguments of each call include the ones of all the calls inside it.
+        var value = string.Concat(Enumerable.Repeat("next(", depth)) + "x" + new string(')', depth);
+        var source = $$"""
+            fn next(x: Int) -> Int { return x + 1; }
+
+            fn main() -> Void {
+                var count = 0;
+                var other = 0;
+                for x in [1, 2, 3] {
+                    other = {{value}};
+                    if x > 1 { count += 1; }
+                }
+                print($"{count} {other}");
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(isFlat, CountFlat(GeneratedProgram.Generate(source, optimize: true)) > 0);
+    }
+
     [Fact]
     public void TheSearchOfALongLoopStops()
     {

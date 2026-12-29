@@ -72,9 +72,11 @@ internal sealed partial class CSharpEmitter
         }
 
         // A later iteration waits for the values to test its own condition. That only pays off when nobody can guess the
-        // condition and the values are quick to compute.
+        // condition and the values are quick to compute. With a sum in each side, a program moves towards the largest of two
+        // neighbours, and it goes the same way for a long time.
         var isWaiting = flow.DependsOn(condition, [.. assignments.Select(static assignment => assignment.Target.Identifier.Text)], IsObject);
-        if (isWaiting && ((LoopFlow.ParityOf(condition) is null && !LoopFlow.ComparesNeighbours(condition)) || assignments.Exists(static assignment => HasProduct(assignment.Value))))
+        var isWalk = !isChoice && whenFalse.Count > 0;
+        if (isWaiting && ((SyntaxShape.ParityOf(condition) is null && (isWalk || !SyntaxShape.ComparesNeighbours(condition))) || assignments.Exists(static assignment => HasProduct(assignment.Value))))
         {
             return false;
         }
@@ -164,7 +166,7 @@ internal sealed partial class CSharpEmitter
 
         var isSplit = both.OperatorToken.Kind == TokenKind.AmpersandAmpersand && conditional.Otherwise is null;
         if (canAllRun && !(isSplit && flow.IsSteady(both.Left))
-            && OperationTree.Walk(condition).Count(static node => node is BinaryExpressionSyntax binary && LoopFlow.IsComparison(binary.OperatorToken.Kind)) <= MaximumFlatComparisons
+            && OperationTree.Walk(condition).Count(static node => node is BinaryExpressionSyntax binary && SyntaxShape.IsComparison(binary.OperatorToken.Kind)) <= MaximumFlatComparisons
             && ReadsNear(condition, [], flow, scope))
         {
             return (null, condition);
@@ -389,7 +391,7 @@ internal sealed partial class CSharpEmitter
     {
         var branch = new Scope(scope);
         Assume(condition, isTrue, branch);
-        if (LoopFlow.ParityOf(condition) is not (NameExpressionSyntax number, var isOdd)
+        if (SyntaxShape.ParityOf(condition) is not (NameExpressionSyntax number, var isOdd)
             || !branch.TryLookup(number.Identifier.Text, out var variable) || !HasRange(variable.Type) || variable.Kind != BindingKind.Local)
         {
             return (branch, facts);
@@ -451,7 +453,7 @@ internal sealed partial class CSharpEmitter
             case UnaryExpressionSyntax unary:
                 return unary with { Operand = WithFacts(unary.Operand, facts, names) };
             case BinaryExpressionSyntax { OperatorToken.Kind: TokenKind.Slash, Left: NameExpressionSyntax number, Right: LiteralExpressionSyntax } half
-                when LoopFlow.IsLiteral(half.Right, 2) && number.Identifier.Text == facts.Even && names.TryLookup(facts.Even, out var variable) && HasRange(variable.Type):
+                when SyntaxShape.IsLiteral(half.Right, 2) && number.Identifier.Text == facts.Even && names.TryLookup(facts.Even, out var variable) && HasRange(variable.Type):
                 // The literal can make the division of an Int a Long.
                 var type = EmitExpression(half, names).Type;
                 var range = RangeOf(variable, names);
@@ -527,7 +529,7 @@ internal sealed partial class CSharpEmitter
 
     private BranchCondition EmitFlatCondition(ExpressionSyntax condition, Scope scope)
     {
-        if (LoopFlow.ParityOf(condition) is var (number, isOdd))
+        if (SyntaxShape.ParityOf(condition) is var (number, isOdd))
         {
             var value = EmitExpression(number, scope);
             if (HasRange(value.Type))
