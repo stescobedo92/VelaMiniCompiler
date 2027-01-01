@@ -371,10 +371,10 @@ public sealed class VelaServiceProvider : IServiceProvider, IDisposable, IAsyncD
     {
         if (!type.IsGenericType)
         {
-            return type.FullName ?? type.Name;
+            return (type.FullName ?? type.Name).Replace(type.Name, VelaTypeName.Of(type), StringComparison.Ordinal);
         }
 
-        var name = type.Name;
+        var name = VelaTypeName.Of(type);
         var tick = name.IndexOf('`', StringComparison.Ordinal);
         if (tick >= 0)
         {

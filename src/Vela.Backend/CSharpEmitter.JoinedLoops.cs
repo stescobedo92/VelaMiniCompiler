@@ -184,7 +184,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine($"if (VelaLoops.HasRows<{joined.Type}>({joined.Start}, {joined.End}, {joined.Count}))");
             _writer.WriteLine("{");
             _writer.WriteLine($"    {joined.Start} = {joined.Name}({string.Join(", ", parameters.Select(static parameter => parameter.Name))});");
-            _writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+            _writer.WriteLine("    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
             _writer.WriteLine($"    int {joined.Name}({string.Join(", ", parameters.Select(static parameter => $"{parameter.Type} {parameter.Name}"))})");
             _writer.WriteLine("    {");
             foreach (var line in joined.Work)
@@ -380,7 +380,7 @@ internal sealed partial class CSharpEmitter
 
         var operation = sum.EqualsToken.Kind == TokenKind.PlusEquals ? "+" : "-";
         string Sum(int lane) => results.Aggregate(WindowVector(place, written)(lane), (total, value) => $"({total} {operation} {value.Code(lane)})");
-        var (saved, before, stop, block) = (prefix + "Saved", prefix + "Before", prefix + "Stop", $"{JoinedVectors.ToString(CultureInfo.InvariantCulture)} * System.Numerics.Vector<{type}>.Count");
+        var (saved, before, stop, block) = (prefix + "Saved", prefix + "Before", prefix + "Stop", $"{JoinedVectors.ToString(CultureInfo.InvariantCulture)} * global::System.Numerics.Vector<{type}>.Count");
         var lanes = Enumerable.Range(0, JoinedVectors).ToArray();
         var group = JoinedIterations.ToString(CultureInfo.InvariantCulture);
 

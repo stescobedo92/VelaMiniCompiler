@@ -137,6 +137,34 @@ public sealed class GraphqlSchemaTests
         Assert.Equal("fail: Host=db;Password=1", reported);
     }
 
+    /// <summary>The errors are in the order of the response, which fragments can make different from the one of the document.</summary>
+    [Fact]
+    public void EveryErrorHasTheLineAndTheColumnOfItsField()
+    {
+        const string Document = "{ ...Late\r\n  a: fail\r b: fail\n\n ...Early }\r\nfragment Early on Query { c: fail }\r\n\r fragment Late on Query {\n d: fail e: fail }";
+
+        Assert.Equal(["d 9:2", "e 9:10", "a 2:3", "b 3:2", "c 6:27"], Places(Document));
+    }
+
+    [Fact]
+    public async Task ManyErrorsInALongDocumentAreWrittenSoon()
+    {
+        const int Lines = 4_000_000;
+        var document = new string('\n', Lines) + "{" + string.Concat(Enumerable.Range(0, 100).Select(static index => $"\nf{index}: fail")) + "}";
+        var places = await Task.Run(() => Places(document)).WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.Equal(Enumerable.Range(0, 100).Select(static index => $"f{index} {Lines + 2 + index}:1"), places);
+    }
+
+    private static string[] Places(string document)
+    {
+        var schema = new VelaGraphqlSchema();
+        schema.Query("fail", static () => throw new InvalidOperationException());
+        using var response = JsonDocument.Parse(schema.Execute(document));
+        return [.. response.RootElement.GetProperty("errors").EnumerateArray().Select(static error =>
+            $"{error.GetProperty("path")[0]} {error.GetProperty("locations")[0].GetProperty("line")}:{error.GetProperty("locations")[0].GetProperty("column")}")];
+    }
+
     [Fact]
     public void ArgumentsAcceptListsObjectsAndVariables()
     {

@@ -10,8 +10,8 @@ namespace Vela.Backend;
 /// <summary>
 /// Computes a content key for every function and method body. The key covers the text of the body, its position and
 /// imports, and the interface of each declaration that its names can reach: signatures, fields, enums and constants,
-/// but not the bodies of other functions, except the short ones that a call can be replaced with. Equal keys therefore
-/// mean equal generated code.
+/// but not the bodies of other functions, except the short ones that a call can be replaced with. It also covers whether
+/// the function gets an inlining hint, which depends on its calls. Equal keys therefore mean equal generated code.
 /// </summary>
 /// <remarks>
 /// Names are matched by text without resolving them. A local that shadows a declaration only adds a dependency, which
@@ -115,7 +115,8 @@ internal sealed class DeclarationFingerprints
     }
 
     /// <summary>Returns the key of a body. <paramref name="owner"/> is the declaring type of a method.</summary>
-    public UInt128 Of(FunctionDeclarationSyntax function, string? owner)
+    /// <param name="isShort">Whether the function gets an inlining hint.</param>
+    public UInt128 Of(FunctionDeclarationSyntax function, string? owner, bool isShort)
     {
         var start = StartOf(function);
         var location = _getLocation(new TextSpan(start, 0));
@@ -124,6 +125,7 @@ internal sealed class DeclarationFingerprints
         _key.Append(_files[location.FilePath]);
         _key.Append(location.Line);
         _key.Append(location.Column);
+        _key.Append(isShort ? 1 : 0);
         _key.Append(owner is null ? UInt128.Zero : _interfaces[_names[owner]]);
         _key.Append(text);
         foreach (var name in new NameEnumerator(text))

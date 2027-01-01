@@ -81,6 +81,19 @@ public sealed class DependencyInjectionTests
         Assert.Contains("Circular dependency", error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>The compiler writes its own name for a type whose name C# also uses.</summary>
+    [Fact]
+    public void AMessageHasTheNameThatTheProgramGivesToTheService()
+    {
+        using var provider = new VelaServiceCollection().BuildServiceProvider();
+
+        var error = Assert.Throws<VelaDependencyInjectionException>(() => provider.GetRequiredService<__t0__Task>());
+        Assert.Contains("DependencyInjectionTests+Task'", error.Message, StringComparison.Ordinal);
+        error = Assert.Throws<VelaDependencyInjectionException>(() => provider.GetRequiredService<__t0__Lazy<__t0__Task[]>>());
+        Assert.Contains(".Lazy<", error.Message, StringComparison.Ordinal);
+        Assert.Contains("DependencyInjectionTests+Task[]>'", error.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ValidateOnBuild_ReportsMissingAndCaptiveDependenciesWithoutCreatingServices()
     {
@@ -162,6 +175,10 @@ public sealed class DependencyInjectionTests
     private sealed class TransientService;
 
     private sealed class MissingService;
+
+    private sealed class __t0__Task;
+
+    private sealed class __t0__Lazy<T>;
 
     private sealed class CaptiveService(ScopedService scoped)
     {

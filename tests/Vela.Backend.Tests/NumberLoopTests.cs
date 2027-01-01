@@ -328,6 +328,42 @@ public sealed class NumberLoopTests
     }
 
     [Theory]
+    [InlineData("return x * 0.5;", true)]
+    [InlineData("return twice(x) * 0.25;", true)]
+    [InlineData("let y = x * 0.5; return y;", false)]
+    [InlineData("if k <= 0 { return x; } var y = x; for i in 0..k { y = y * 0.5; } return y;", false)]
+    [InlineData("return if k <= 0 { x } else { half(k - 1, x * 0.5) };", false)]
+    [InlineData("return if k <= 0 { x } else { other(k - 1, x * 0.5) };", false)]
+    [InlineData("return x * 0.5 + 0.0 * other(k - 1, x);", false)]
+    public void RepeatedOperationsCanCallAnyFunction(string body, bool expected)
+    {
+        var source = $$"""
+            fn twice(x: Double) -> Double { return x * 2.0; }
+            fn other(k: Int, x: Double) -> Double { return if k <= 0 { x } else { half(k - 1, x * 0.25) }; }
+            fn half(k: Int, x: Double) -> Double { {{body}} }
+            fn largest(limit: Int) -> Int { if limit > 20 { return 20; } return limit; }
+            fn changed(n: Int, limit: Int) -> Double {
+                var total = 0.0;
+                for x in 0..n { var a = Double(x); var i = 0; while i < limit && a < 1.0e6 { a = half(2, a) + 1.5; i += 1; } total += a; }
+                return total;
+            }
+            fn tested(n: Int, limit: Int) -> Double {
+                var total = 0.0;
+                for x in 0..n { var a = Double(x); var i = 0; while i < limit && half(1, a) < 1.0e6 { a = a * 1.5 + 1.0; i += 1; } total += a; }
+                return total;
+            }
+            fn limited(n: Int, limit: Int) -> Double {
+                var total = 0.0;
+                for x in 0..n { var a = Double(x); var i = 0; while i < largest(limit) && a < 1.0e6 { a = a * 1.5 + 1.0; i += 1; } total += a; }
+                return total;
+            }
+            fn main() -> Void { for limit in [0, 3, 40] { for n in [1, 8, 9, 40] { print(changed(n, limit)); print(tested(n, limit)); print(limited(n, limit)); } } }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(expected, GeneratedProgram.Generate(source, optimize: true).Contains("Lane = 0;", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("0", true)]
     [InlineData("limit", true)]
     [InlineData("x", false)]

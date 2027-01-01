@@ -241,7 +241,7 @@ internal sealed partial class CSharpEmitter
         "try_parse_decimal" => EmitCoreFunction(call, operation, arguments, new VelaType("Option", [VelaType.Decimal]), [VelaType.Text], v => $"VelaTextOperations.TryParseDecimal({v[0]})"),
         "format_decimal" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Decimal, VelaType.Int], v => $"VelaTextOperations.FormatDecimal({v[0]}, {v[1]})"),
         "format_double" => EmitLocatedFunction(call, operation, arguments, VelaType.Text, [VelaType.Double, VelaType.Int], v => $"VelaTextOperations.FormatDouble({v[0]}, {v[1]})"),
-        "builder" => EmitCoreFunction(call, operation, arguments, VelaType.TextBuilder, [], _ => "new global::System.Text.StringBuilder()"),
+        "builder" => EmitCoreFunction(call, operation, arguments, VelaType.TextBuilder, [], _ => NewTextBuilder),
         _ => ReportUnknownCoreOperation(operation, "vela.core.text")
     };
 
@@ -443,7 +443,7 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitConsoleCall(CallExpressionSyntax call, SyntaxToken operation, ExpressionResult[] arguments) => operation.Text switch
     {
         "write" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text], values => $"VelaConsole.Write({values[0]})"),
-        "write_line" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text], values => $"VelaConsole.WriteLine({values[0]})"),
+        "write_line" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text], values => $"VelaConsole.WriteLine({(arguments is [{ Line: { } line }] ? line : values[0])})"),
         "write_error" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text], values => $"VelaConsole.WriteError({values[0]})"),
         "write_error_line" => EmitCoreFunction(call, operation, arguments, VelaType.Unit, [VelaType.Text], values => $"VelaConsole.WriteErrorLine({values[0]})"),
         "is_output_redirected" => EmitCoreFunction(call, operation, arguments, VelaType.Bool, [], _ => "VelaConsole.IsOutputRedirected()"),

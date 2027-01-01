@@ -89,6 +89,21 @@ public sealed class StorageTests
         Assert.Equal(expected, GeneratedProgram.RunBothWays(code).Trim());
     }
 
+    /// <summary>A small array of a function can be in its arena, which a function value inside it cannot use.</summary>
+    [Theory]
+    [InlineData("let last = fn(n: Int) -> Int { let seen = Array<Int>(4); for i in 0..4 { seen[i] = i * n; } return seen[3]; }; print(last(5));", "15")]
+    [InlineData("each([1, 2], fn(i: Int) -> Void { let mine = Array<Int>(1); mine[0] = i; print(mine[0]); });", "1 2")]
+    [InlineData("let a = Array<Int>(4); a[0] = 7; let copy = fn(n: Int) -> Int { let b = Array<Int>(4); b[0] = n; return b[0]; }; print(copy(5)); print(a[0]);", "5 7")]
+    [InlineData("print([1, 2].map(fn(n: Int) -> Int { let b = Array<Int>(2); b[1] = n + 1; return b[1]; }).sum());", "5")]
+    [InlineData("let outer = fn(n: Int) -> Int { let inner = fn(m: Int) -> Int { let b = Array<Int>(3); b[2] = m; return b[2]; }; return inner(n) + 1; }; print(outer(4));", "5")]
+    [InlineData("print(Holder().last(4));", "4")]
+    public void AFunctionValueCanHaveASmallArray(string body, string expected) =>
+        Assert.Equal(expected, string.Join(' ', GeneratedProgram.RunBothWays("""
+            class Holder() { fn last(n: Int) -> Int { let work = fn(m: Int) -> Int { let b = Array<Int>(3); b[1] = m; return b[1]; }; return work(n); } }
+            fn each(items: List<Int>, work: Fn<(Int), Void>) -> Void { for item in items { work(item); } }
+
+            """ + "fn main() -> Void { " + body + " }").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)));
+
     [Fact]
     public void ArenaSlicesAreSeparateAndChecked()
     {
