@@ -59,7 +59,7 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitDiBuildProvider(CallExpressionSyntax call, SyntaxToken operation, Scope scope)
     {
         _ = DiTypes(call, operation, 0, 0);
-        var arguments = EmitCoreArguments(call, scope);
+        var arguments = EmitCoreArguments(call, "vela.core.di", scope);
         if (operation.Text == "build_provider")
         {
             return arguments.Length switch
@@ -84,7 +84,7 @@ internal sealed partial class CSharpEmitter
         Func<string[], string> build)
     {
         _ = DiTypes(call, operation, 0, 0);
-        var arguments = EmitCoreArguments(call, scope);
+        var arguments = EmitCoreArguments(call, "vela.core.di", scope);
         if (arguments.Length != parameterTypes.Length)
         {
             return InvalidDiArity(call, operation, parameterTypes.Length.ToString(CultureInfo.InvariantCulture));
@@ -102,7 +102,7 @@ internal sealed partial class CSharpEmitter
     {
         var types = DiTypes(call, operation, 1, 1);
         var serviceType = types[0];
-        var arguments = EmitCoreArguments(call, scope);
+        var arguments = EmitCoreArguments(call, "vela.core.di", scope);
         var expectedCount = keyed ? 3 : 2;
         if (arguments.Length != expectedCount)
         {
@@ -127,7 +127,7 @@ internal sealed partial class CSharpEmitter
     {
         var types = DiTypes(call, operation, 1, 1);
         var serviceType = types[0];
-        var arguments = EmitCoreArguments(call, scope);
+        var arguments = EmitCoreArguments(call, "vela.core.di", scope);
         var expectedCount = keyed ? 3 : 2;
         if (arguments.Length != expectedCount)
         {
@@ -158,7 +158,7 @@ internal sealed partial class CSharpEmitter
     {
         var types = DiTypes(call, operation, 1, 1);
         var serviceType = types[0];
-        var arguments = EmitCoreArguments(call, scope);
+        var arguments = EmitCoreArguments(call, "vela.core.di", scope);
         var expectedCount = keyed ? 2 : 1;
         if (arguments.Length != expectedCount)
         {
@@ -258,7 +258,7 @@ internal sealed partial class CSharpEmitter
         var types = DiTypes(call, operation, 1, 2);
         var serviceType = types[0];
         var implementationType = types.Length > 1 ? types[1] : serviceType;
-        var arguments = EmitCoreArguments(call, scope);
+        var arguments = EmitCoreArguments(call, "vela.core.di", scope);
         var expectedCount = keyed ? 2 : 1;
         if (arguments.Length != expectedCount)
         {
@@ -315,7 +315,9 @@ internal sealed partial class CSharpEmitter
         Dictionary<string, VelaType> substitutions,
         out string[] dependencies)
     {
+        RecordCall("vela.core.di", ConstructorBody(symbol.Key), isInLoop: false);
         var parameters = symbol.Syntax.ConstructorParameters;
+        var caller = _caller;
         var dependencyList = new List<string>();
         if (parameters.Count == 0)
         {
@@ -351,7 +353,10 @@ internal sealed partial class CSharpEmitter
             }
             else if (parameter.DefaultValue is not null)
             {
+                // The provider runs the default value, in a later call.
+                _caller = "vela.core.di";
                 var defaultCode = ConvertCode(parameterType, EmitDefaultValue(parameter.DefaultValue, defaultScope, parameterType, (symbol.GenericNames, substitutions)), parameter.DefaultValue);
+                _caller = caller;
                 valueCode = $"__velaProvider.GetServiceOrElse<{CSharpType(parameterType)}>(() => {defaultCode})";
                 dependencyList.Add($"VelaServiceDependency.Optional(typeof({CSharpType(parameterType)}))");
             }

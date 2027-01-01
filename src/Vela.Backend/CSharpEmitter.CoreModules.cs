@@ -15,15 +15,26 @@ internal sealed partial class CSharpEmitter
     /// Emits the arguments of a call to a core function. The code of many functions continues with a member of its first
     /// argument, and <c>await x.Start()</c> would await the result of the member instead of the argument.
     /// </summary>
-    private ExpressionResult[] EmitCoreArguments(CallExpressionSyntax call, Scope scope) =>
+    private ExpressionResult[] EmitCoreArguments(CallExpressionSyntax call, string module, Scope scope) =>
         [.. call.Arguments.Select(argument =>
         {
             var value = EmitExpression(argument.Expression, scope);
+            if (value.Type.Name == "Fn")
+            {
+                RecordValueCall(module, value.Type, isInLoop: false);
+            }
+
             return argument.Expression is AwaitExpressionSyntax ? value with { Code = $"({value.Code})" } : value;
         })];
 
     private ExpressionResult EmitCoreModuleCall(CallExpressionSyntax call, MemberAccessExpressionSyntax member, string module, Scope scope)
     {
+        if (module is "vela.core.di" or "vela.core.gui" or "vela.core.graphql")
+        {
+            // These modules keep functions, such as the factory of a service, and any later call to the module can run them.
+            RecordCall(module);
+        }
+
         if (module == "vela.core.nuget")
         {
             return EmitNuGetCall(call, member, scope);
@@ -64,7 +75,7 @@ internal sealed partial class CSharpEmitter
             return response;
         }
 
-        var arguments = EmitCoreArguments(call, scope);
+        var arguments = EmitCoreArguments(call, module, scope);
         return module switch
         {
             "vela.core.uuid" or "vela.core.date" or "vela.core.bytes" or "vela.core.stream" or "vela.core.ownership"
@@ -325,6 +336,11 @@ internal sealed partial class CSharpEmitter
             "max" => "Max",
             _ => "Clamp"
         };
+        if (method != "Abs" && !IsReal(resultType) && !resultType.IsSameAs(VelaType.Decimal))
+        {
+            RecordOperation(call, LoopWork.Chooses);
+        }
+
         var location = method == "Clamp" || method == "Abs" && resultType.Name is "Int" or "Long"
             ? ", " + SourceLocationCode(call)
             : string.Empty;

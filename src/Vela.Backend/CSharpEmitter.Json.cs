@@ -70,7 +70,7 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
-        var arguments = EmitCoreArguments(call with { Arguments = [first, value] }, scope);
+        var arguments = EmitCoreArguments(call with { Arguments = [first, value] }, "vela.core.json", scope);
         var type = arguments[1].Type;
         if (JsonTypes(type, json.Span) is not { } types)
         {

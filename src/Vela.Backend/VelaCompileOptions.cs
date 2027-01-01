@@ -34,6 +34,9 @@ public sealed record VelaCompileOptions(bool CollectSemanticModel = false, bool 
     /// </summary>
     public bool Optimize { get; init; } = true;
 
+    /// <summary>Gets whether a smaller program matters more than a faster one, so that no function is copied into the loops that call it.</summary>
+    public bool PrefersSize { get; init; }
+
     public IReadOnlyList<VelaNuGetReference> NuGet { get; init; } = [];
 
     /// <summary>Optional cache of parsed files and generated bodies for repeated builds of a package.</summary>

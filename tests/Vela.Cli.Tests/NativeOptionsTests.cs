@@ -19,6 +19,14 @@ public sealed class NativeOptionsTests
     }
 
     [Theory]
+    [InlineData(false, "build", "main.vela")]
+    [InlineData(false, "build", "main.vela", "--optimize", "speed")]
+    [InlineData(true, "build", "main.vela", "--optimize", "size")]
+    [InlineData(true, "build", "main.vela", "--target", "android")]
+    public void AProgramForWhichTheSizeMattersIsCompiledForIt(bool prefersSize, params string[] arguments) =>
+        Assert.Equal(prefersSize, VelaCommandLine.CompileOptions(CommandOptions.Parse(arguments)).PrefersSize);
+
+    [Theory]
     [InlineData("win-x64", "x86-64-v3", null)]
     [InlineData("linux-arm64", "x86-64-v3", "The processor 'x86-64-v3' needs a target for x64, and the target is 'linux-arm64'.")]
     [InlineData("plan9-x64", "native", "The processor 'native' is the one of this computer, and the target is 'plan9-x64'.")]

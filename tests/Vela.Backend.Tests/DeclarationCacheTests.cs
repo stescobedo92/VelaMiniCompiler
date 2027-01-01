@@ -264,6 +264,76 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused, allowErrors: true);
     }
 
+    [Theory]
+    [InlineData("var after = at + 5;", "var after = at + 5 + 1;", 7)]
+    [InlineData("var after = at + 5;", "var after = at * 7;", 7)]
+    [InlineData("return at; }", "return count(at); }", 7)]
+    [InlineData("print(count(1));", "for i in 0..3 { print(last(i)); }", 7)]
+    public void ALoopExpandsTheSameCallsWhenTheCodeAroundItComesFromTheCache(string before, string after, int reused)
+    {
+        // The functions around an edit keep their code, but the first one leaves less room for `next`, the second changes only its
+        // code, the third makes `count` call itself, and the last one runs `last` in a loop.
+        const string program = """
+            fn next(at: Int) -> Int { var after = at + 5; after = after % 9; return after; }
+            fn count(size: Int) -> Int { var at = 1; for i in 0..size { at = next(at); } return tail(at); }
+            fn tail(at: Int) -> Int { while at < 0 { print(at); } return at; }
+            fn once(size: Int) -> Int { let first = next(size); return first * 2; }
+            class Counter(start: Int) { var at: Int = start; fn add(value: Int) -> Void { self.at += value; self.at -= 1; } fn fill() -> Void { for i in 0..9 { self.add(i); } } }
+            fn last(at: Int) -> Int { let after = once(at); let more = once(after); return after + more; }
+            fn main() -> Int { print(count(1)); return last(2) + Counter(1).at; }
+            """;
+        Assert.Contains(before, program, StringComparison.Ordinal);
+        VelaSourceDocument[] Split(string text) =>
+            text.ReplaceLineEndings("\n").Split('\n').Select((line, index) => Unit($"{index}.vela", line)).ToArray();
+
+        var cache = VelaSyntaxCache.Open(CachePath);
+        AssertSameAsClean(Split(program), cache, 0);
+        AssertSameAsClean(Split(program), cache, 8);
+        cache.Persist();
+        AssertSameAsClean(Split(program), VelaSyntaxCache.Open(CachePath), 8);
+        AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), VelaSyntaxCache.Open(CachePath), reused);
+        AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, reused);
+        AssertSameAsClean(Split(program.Replace(before, after, StringComparison.Ordinal)), cache, 8);
+        Assert.Contains("next__velaExpanded(", VelaCompiler.Compile(Split(program)).GeneratedSource, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheStoredNamesOfNestedLambdasDoNotGrowWithTheirDepth()
+    {
+        const int depth = 60;
+        var starts = string.Concat(Enumerable.Range(0, depth).Select(static level => $"let f{level} = fn(a{level}: Int) -> Int {{ "));
+        var ends = string.Concat(Enumerable.Range(0, depth).Reverse().Select(static level => $"return {(level == depth - 1 ? "0 + " : $"f{level + 1}")}(a{level}); }}; "));
+        VelaSourceDocument[] program =
+        [
+            Unit("a_function_with_a_long_name.vela", $"fn a_function_with_a_long_name(at: Int) -> Int {{ {starts}{ends}return f0(at); }}"),
+            Unit("main.vela", "fn main() -> Int { return a_function_with_a_long_name(1); }")
+        ];
+        var cache = VelaSyntaxCache.Open(CachePath);
+        AssertSameAsClean(program, cache, 0);
+        cache.Persist();
+
+        // With the names of all the outer lambdas in each one, the summary has more than 60,000 characters.
+        var code = VelaCompiler.Compile(program).GeneratedSource!;
+        Assert.InRange(new FileInfo(CachePath).Length, 1, code.Length + 20_000);
+        AssertSameAsClean(program, VelaSyntaxCache.Open(CachePath), 2);
+    }
+
+    [Fact]
+    public void AProgramThatPrefersSizeDoesNotReuseTheCodeOfAFasterOne()
+    {
+        VelaSourceDocument[] program =
+        [
+            Unit("next.vela", "fn next(at: Int) -> Int { var after = at + 5; after = after % 9; return after; }"),
+            Unit("main.vela", "fn main() -> Int { var at = 1; for i in 0..9 { at = next(at); } return at; }")
+        ];
+        var cache = new VelaSyntaxCache();
+        AssertSameAsClean(program, cache, 0);
+
+        var small = VelaCompiler.Compile(program, options: new VelaCompileOptions { SyntaxCache = cache, PrefersSize = true });
+        Assert.Equal(0, cache.ReusedFunctions);
+        Assert.DoesNotContain("__velaExpanded", small.GeneratedSource, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void AReusedBodyKeepsTheFunctionsOfItsProducts()
     {
@@ -399,15 +469,18 @@ public sealed class DeclarationCacheTests : IDisposable
             Unit("main.vela", "fn main() -> Int { let n = use(); return n; }")
         ];
 
-        const string Once = "sum += pick(Light.Red);";
+        // Without its loop, a function that calls this one could have a copy of it.
+        const string Once = "for i in 0..3 { sum += i; } sum += pick(Light.Red);";
         const string Loop = "for i in 0..3 { sum += pick(Light.Green); }";
         const string Plain = "let next = n + 1; return next;";
         var cache = new VelaSyntaxCache();
         AssertSameAsClean(Program(Once, Plain), cache, 0);
         AssertSameAsClean(Program(Once, Plain), cache, 4);
         AssertSameAsClean(Program(Loop, Plain), cache, 2);
-        AssertSameAsClean(Program(Loop, "return text.length($\"size {n}\");"), cache, 2);
-        AssertSameAsClean(Program(Once, Plain), cache, 2);
+
+        // The function that calls it also changes: the room for the copies of others counts the functions that .NET expands.
+        AssertSameAsClean(Program(Loop, "return text.length($\"size {n}\");"), cache, 1);
+        AssertSameAsClean(Program(Once, Plain), cache, 1);
     }
 
     /// <summary>A match over an enum with a large field stays a call, and another file can decide the size of the field.</summary>
@@ -705,6 +778,43 @@ public sealed class DeclarationCacheTests : IDisposable
         Assert.EndsWith("/build", directory, StringComparison.Ordinal);
         Assert.Equal(UnixFileMode.None, File.GetUnixFileMode(Path.GetDirectoryName(directory)!) & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite));
         Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(directory));
+    }
+
+    /// <summary>The key of a function needs the fields of the types that it receives, before the code of any function.</summary>
+    [Fact]
+    public void TheErrorsOfTheTypesComeInTheSameOrder()
+    {
+        VelaSourceDocument[] program =
+        [
+            Unit("other.vela", "enum Pair { First(kind: Missing), Second }"),
+            Unit("box.vela", "enum Box { Full(kind: Unknown, size: Int), Empty }"),
+            Unit("name.vela", "record Name { text: Absent; }"),
+            Unit("size.vela", "record Size { name: Name; width: Wrong; fn wide(light: Box) -> Bool { return match light { case Full(_, size) => size > 3, case Empty => false }; } }\nfn size(box: Box) -> Int { return match box { case Full(_, size) => size, case Empty => 0 }; }"),
+            Unit("main.vela", "fn main() -> Int { var sum = 0; for i in 0..3 { sum += size(Box.Empty); } return sum; }")
+        ];
+
+        AssertSameAsClean(program, new VelaSyntaxCache(), null, allowErrors: true);
+    }
+
+    /// <summary>What a function with a match receives decides how it is called, and a wrong field of a record is found then.</summary>
+    [Theory]
+    [InlineData("record A { x: MissingA; }\nrecord B { y: MissingB; n: Int; }\nfn f(b: B) -> Int { return match b.n { case 1 => 1, default => 2 }; }\nfn main() -> Int { var s = 0; for i in 0..3 { s += f(B(1, 2)); } return s; }")]
+    [InlineData("enum Light { Red, Green }\nrecord A { x: MissingA; }\nrecord B { y: MissingB; light: Light; fn price() -> Int { return match self.light { case Red => 1, case Green => 2 }; } }\nfn main() -> Int { var s = 0; let items: List<B> = []; for item in items { s += item.price(); } return s; }")]
+    [InlineData("enum Light { Red, Green }\nrecord A { x: MissingA; }\nrecord C { z: MissingC; }\nrecord B { c: C; light: Light; }\nfn price(b: B) -> Int { return match b.light { case Red => 1, case Green => 2 }; }\nfn main() -> Int { var s = 0; let items: List<B> = []; for item in items { s += price(item); } return s; }")]
+    public void TheErrorsOfTheRecordsComeInTheSameOrder(string source) =>
+        AssertSameAsClean([Unit("main.vela", source)], new VelaSyntaxCache(), null, allowErrors: true);
+
+    /// <summary>Two functions that call each other and receive functions: the first one that is asked gets the version for a struct.</summary>
+    [Fact]
+    public void TheFunctionsThatReceiveFunctionsAreTheSameOnes()
+    {
+        const string Source = """
+            fn main() -> Void { print(b(3, fn(x: Int) -> Int { return x * 2; })); print(a(2, fn(x: Int) -> Int { return x + 1; })); }
+            fn a(n: Int, f: Fn<(Int), Int>) -> Int { var s = 0; for i in 0..n { s += f(i); } if n > 0 { s += b(n - 1, f); } return s; }
+            fn b(n: Int, f: Fn<(Int), Int>) -> Int { var s = 0; for i in 0..n { s += f(i); } let g = fn(x: Int) -> Int { return x + 3; }; if n > 0 { s += a(n - 1, g); } return s; }
+            """;
+
+        AssertSameAsClean([Unit("main.vela", Source)], new VelaSyntaxCache(), null);
     }
 
     private static VelaSourceDocument Unit(string path, string text) => new(new SourceText(text, path));

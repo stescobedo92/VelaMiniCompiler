@@ -31,6 +31,7 @@ internal sealed class DeclarationFingerprints
     /// <param name="program">Every option outside the source text that changes generated code.</param>
     /// <param name="isExpandable">Tells whether the code of a function can be written in the functions that call it.</param>
     /// <param name="getStructs">Returns the parameters that receive functions as structs, which changes how others call it.</param>
+    /// <param name="getBodyKind">Returns how .NET and the functions that call another one treat its body. A method comes with its type.</param>
     public DeclarationFingerprints(
         CompilationUnitSyntax root,
         SourceText source,
@@ -39,7 +40,8 @@ internal sealed class DeclarationFingerprints
         VelaModuleIndex modules,
         IEnumerable<string> program,
         Func<FunctionDeclarationSyntax, bool> isExpandable,
-        Func<FunctionDeclarationSyntax, int[]> getStructs)
+        Func<FunctionDeclarationSyntax, int[]> getStructs,
+        Func<FunctionDeclarationSyntax, StatementSyntax, int> getBodyKind)
     {
         _source = source;
         _getLocation = getLocation;
@@ -101,6 +103,11 @@ internal sealed class DeclarationFingerprints
                 _key.Append(index);
             }
 
+            foreach (var body in FunctionsOf(syntax))
+            {
+                _key.Append(getBodyKind(body, syntax));
+            }
+
             foreach (var span in isWritten ? [TextSpan.FromBounds(StartOf(syntax), syntax.Span.End)] : InterfaceOf(syntax))
             {
                 var text = _source.Text.AsSpan(span.Start, span.Length);
@@ -115,8 +122,7 @@ internal sealed class DeclarationFingerprints
     }
 
     /// <summary>Returns the key of a body. <paramref name="owner"/> is the declaring type of a method.</summary>
-    /// <param name="isShort">Whether the function gets an inlining hint.</param>
-    public UInt128 Of(FunctionDeclarationSyntax function, string? owner, bool isShort)
+    public UInt128 Of(FunctionDeclarationSyntax function, string? owner)
     {
         var start = StartOf(function);
         var location = _getLocation(new TextSpan(start, 0));
@@ -125,7 +131,6 @@ internal sealed class DeclarationFingerprints
         _key.Append(_files[location.FilePath]);
         _key.Append(location.Line);
         _key.Append(location.Column);
-        _key.Append(isShort ? 1 : 0);
         _key.Append(owner is null ? UInt128.Zero : _interfaces[_names[owner]]);
         _key.Append(text);
         foreach (var name in new NameEnumerator(text))
@@ -220,14 +225,7 @@ internal sealed class DeclarationFingerprints
     private static IEnumerable<TextSpan> InterfaceOf(StatementSyntax declaration)
     {
         var position = StartOf(declaration);
-        IEnumerable<BlockSyntax> bodies = declaration switch
-        {
-            FunctionDeclarationSyntax function => [function.Body],
-            RecordDeclarationSyntax record => record.Members.OfType<RecordMethodSyntax>().Select(static method => method.Function.Body),
-            ObjectDeclarationSyntax type => type.Members.OfType<ObjectMethodSyntax>().Select(static method => method.Function.Body),
-            _ => []
-        };
-        foreach (var body in bodies)
+        foreach (var body in FunctionsOf(declaration).Select(static function => function.Body))
         {
             yield return TextSpan.FromBounds(position, body.Span.Start);
             position = body.Span.End;
@@ -238,6 +236,15 @@ internal sealed class DeclarationFingerprints
             yield return TextSpan.FromBounds(position, declaration.Span.End);
         }
     }
+
+    /// <summary>Returns the functions that a declaration has, in the order in which a key asks about them.</summary>
+    internal static IEnumerable<FunctionDeclarationSyntax> FunctionsOf(StatementSyntax declaration) => declaration switch
+    {
+        FunctionDeclarationSyntax function => [function],
+        RecordDeclarationSyntax record => record.Members.OfType<RecordMethodSyntax>().Select(static method => method.Function),
+        ObjectDeclarationSyntax type => type.Members.OfType<ObjectMethodSyntax>().Select(static method => method.Function),
+        _ => []
+    };
 
     private static int StartOf(StatementSyntax declaration)
     {

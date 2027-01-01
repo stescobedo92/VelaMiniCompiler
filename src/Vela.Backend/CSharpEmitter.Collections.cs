@@ -89,6 +89,13 @@ internal sealed partial class CSharpEmitter
         }
 
         var receiver = knownReceiver ?? EmitExpression(member.Receiver, scope);
+        RecordOperation(call, receiver.Type.Name switch
+        {
+            "Queue" or "Stack" or "Deque" or "RingBuffer" => LoopWork.UsesQueues,
+            "BitSet" or "SmallList" or "SortedMap" or "SortedSet" or "PriorityQueue" or "TextBuilder" => LoopWork.ReadsElements,
+            "Option" or "Result" => LoopWork.Chooses,
+            _ => LoopWork.UsesCollections
+        });
         var arguments = call.Arguments.Select((argument, index) => EmitExpression(argument.Expression, scope, ExpectedArgument(receiver.Type, member.Member.Text, index))).ToArray();
         return receiver.Type.Name switch
         {
@@ -127,13 +134,14 @@ internal sealed partial class CSharpEmitter
     private ExpressionResult EmitVectorMethod(CallExpressionSyntax call, ExpressionResult receiver, SyntaxToken member, ExpressionResult[] arguments)
     {
         var element = receiver.Type.TypeArguments[0];
+        var end = receiver.Place == ListPlace.Own ? ListOperationEnd() : string.Empty;
         return member.Text switch
         {
-            "append" => WithoutEmptyList(EmitCollectionOperation(call, receiver, member, "Append", VelaType.Unit, arguments, [element]), receiver, arguments),
+            "append" => WithoutEmptyList(EmitCollectionOperation(call, receiver, member, "Append" + end, VelaType.Unit, arguments, [element]), receiver, arguments),
             "copy" => EmitCollectionOperation(call, receiver, member, "Copy", receiver.Type, arguments, []),
             "insert" => EmitLocatedOperation(call, receiver, member, "Insert", VelaType.Unit, arguments, [VelaType.Int, element]),
             "remove_at" => EmitLocatedOperation(call, receiver, member, "RemoveAt", element, arguments, [VelaType.Int]),
-            "pop" => EmitCollectionOperation(call, receiver, member, "Pop", new VelaType("Option", [element]), arguments, []),
+            "pop" => EmitCollectionOperation(call, receiver, member, "Pop" + end, new VelaType("Option", [element]), arguments, []),
             "reserve" => EmitCollectionOperation(call, receiver, member, "Reserve", VelaType.Unit, arguments, [VelaType.WholeNumber]),
             "clear" => EmitCollectionOperation(call, receiver, member, "Clear", VelaType.Unit, arguments, []),
             _ => EmitSequenceMethod(call, receiver, member, arguments, element)

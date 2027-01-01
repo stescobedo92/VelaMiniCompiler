@@ -86,17 +86,17 @@ public static class VelaCompiler
     }
 
     /// <summary>Compiles one Vela library source document and records its native FFI exports.</summary>
-    public static VelaLibraryCompilation CompileLibrary(SourceText source, string packageName)
-        => CompileLibraryCore(source, packageName, null);
+    public static VelaLibraryCompilation CompileLibrary(SourceText source, string packageName, VelaCompileOptions? options = null)
+        => CompileLibraryCore(source, packageName, null, options);
 
     /// <summary>Compiles all units in a native package and retains their source locations.</summary>
-    public static VelaLibraryCompilation CompileLibrary(IReadOnlyList<VelaSourceDocument> documents, string packageName)
+    public static VelaLibraryCompilation CompileLibrary(IReadOnlyList<VelaSourceDocument> documents, string packageName, VelaCompileOptions? options = null)
     {
         var bundle = VelaSourceBundle.Create(documents);
-        return CompileLibraryCore(bundle.CombinedSource, packageName, bundle);
+        return CompileLibraryCore(bundle.CombinedSource, packageName, bundle, options);
     }
 
-    private static VelaLibraryCompilation CompileLibraryCore(SourceText source, string packageName, VelaSourceBundle? bundle)
+    private static VelaLibraryCompilation CompileLibraryCore(SourceText source, string packageName, VelaSourceBundle? bundle, VelaCompileOptions? options)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(packageName);
@@ -110,7 +110,7 @@ public static class VelaCompiler
             return new VelaLibraryCompilation(compilation, []);
         }
 
-        var emitter = new CSharpEmitter(source, diagnostics, getLocation: bundle is null ? null : bundle.GetLocation, getPackage: bundle is null ? null : bundle.GetPackage);
+        var emitter = new CSharpEmitter(source, diagnostics, getLocation: bundle is null ? null : bundle.GetLocation, options: options, getPackage: bundle is null ? null : bundle.GetPackage);
         var emission = DeepSyntax.RunOnOwnThread(() => emitter.EmitLibrary(parseResult.Root, packageName));
         var result = new VelaCompilation(
             source,

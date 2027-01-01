@@ -121,7 +121,7 @@ internal sealed partial class CSharpEmitter
         if (_openDefaults.Count != 0)
         {
             // The code of the call only has the name of the struct, but each copy of the default value declares another one.
-            _ = AcceptsLongCode(declaration.Length, _functionSpan);
+            _ = AcceptsLongCode(LengthOf(declaration), _functionSpan);
         }
 
         _functionStructs!.Add(declaration);

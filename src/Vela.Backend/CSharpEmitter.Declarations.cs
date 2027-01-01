@@ -407,6 +407,7 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine($"this.{ConstructorCaptureName(parameter.Identifier.Text)} = {ParameterName(parameter)};");
             }
 
+            _caller = ConstructorBody(symbol.Key);
             foreach (var field in fields)
             {
                 var fieldType = ResolveType(field.Type, genericNames, field.Type.Span);
@@ -555,7 +556,7 @@ internal sealed partial class CSharpEmitter
             _genericContext = outerGenericContext;
         }
 
-        Remember(mark);
+        EndBody(mark, function.Body);
     }
 
     private void EmitObjectMethodCore(
@@ -606,7 +607,9 @@ internal sealed partial class CSharpEmitter
         var asyncModifier = function.AsyncKeyword is null ? string.Empty : "async ";
         var emittedReturnType = function.AsyncKeyword is null ? CSharpType(returnType) : CSharpTaskType(returnType);
         WriteInliningHint(function, container);
-        _writer.WriteLine($"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
+        var header = $"public {asyncModifier}{emittedReturnType} {EscapeIdentifier(function.Identifier.Text)}";
+        MarkDeclaration(header);
+        _writer.WriteLine($"{header}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         _writer.WriteLine("{");
         _writer.Indent();
         if (_options.Profile)
@@ -649,6 +652,7 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
+        MarkDeclarationEnd();
     }
 
     private void ValidateImplementedInterfaces(ObjectSymbol symbol)
@@ -685,6 +689,7 @@ internal sealed partial class CSharpEmitter
                     continue;
                 }
 
+                _callGraph.Add(MethodBody(interfaceSymbol.Key, required.Identifier.Text), MethodBody(symbol.Key, implementation.Identifier.Text), isInLoop: false);
                 if (implementation.Visibility?.Text is "private" or "internal")
                 {
                     Report("VEL3043", implementation.Identifier.Span, "Interface implementations must be publicly accessible.");
@@ -760,7 +765,7 @@ internal sealed partial class CSharpEmitter
         }
 
         EmitFunctionBody(function);
-        Remember(mark);
+        EndBody(mark, function.Body);
     }
 
     private void EmitFunctionBody(FunctionDeclarationSyntax function)
@@ -840,7 +845,13 @@ internal sealed partial class CSharpEmitter
         else
         {
             WriteInliningHint(function, null);
-            _writer.WriteLine($"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
+            var header = $"internal static {asyncModifier}{emittedReturnType} {(levels > 0 ? SelfNamePlaceholder : emittedName)}";
+            if (levels == 0)
+            {
+                MarkDeclaration(header);
+            }
+
+            _writer.WriteLine($"{header}{FormatGenericParameterNames(genericNames)}({string.Join(", ", parameters)}){FormatWhereClauses(function.GenericParameters)}");
         }
 
         _writer.WriteLine("{");
@@ -891,6 +902,7 @@ internal sealed partial class CSharpEmitter
 
         _writer.Unindent();
         _writer.WriteLine("}");
+        MarkDeclarationEnd();
         _unrolled = null;
         if (levels > 0)
         {
