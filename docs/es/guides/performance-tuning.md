@@ -98,6 +98,7 @@ Algunos bucles se ejecutan como antes, elemento a elemento:
 - El cuerpo llama a otra función, escribe en pantalla o tiene un `break`, o la condición del `while` es más que una comparación.
 - Un `if` protege más trabajo del que el bucle hace fuera de él. Todos los elementos pagarían un trabajo que quizá necesiten pocos, como en `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
 - El cuerpo solo copia elementos, sin comparar ni operar.
+- El bucle está en una función que crea un `Array<Bool>`, o un `Array<Int>` cuya longitud es un número, como `Array<Int>(256)`, y solo lo usa por índice o con `length`. Ese arreglo tiene otra optimización, y los bucles de su función no calculan varios elementos a la vez.
 
 Un bucle que escribe en varios arreglos bajo una condición suele tardar entre el 30 % y el 60 % de lo que tardaba cuando nadie puede adivinar la condición. Cuando la condición se repite cada pocas vueltas, el procesador la adivina, y el bucle puede tardar hasta 1,8 veces lo que tardaba. Con `--cpu x86-64-v3`, un bucle sobre `Int` o `Double` apenas pierde, porque una sola instrucción escribe los elementos elegidos.
 
@@ -220,15 +221,10 @@ En un `for`, la mejora empieza en las filas de dos o tres celdas. Un `while`, o 
 Un `Array<Array<Int>>` guarda cada fila en su propio arreglo, así que `table[row][column]` busca primero la fila y después la celda. Cuando la fila es la misma en todas las vueltas, el bucle interior la busca una sola vez:
 
 ```vela
-fn shortest(paths: Array<Array<Int>>, count: Int) -> Void {
-    for middle in 0..count {
-        for from in 0..count {
-            for to in 0..count {
-                let other = paths[from][middle] + paths[middle][to];
-                if other < paths[from][to] {
-                    paths[from][to] = other;
-                }
-            }
+fn areas(cells: Array<Array<Int>>, sums: Array<Array<Int>>, count: Int) -> Void {
+    for row in 1..count {
+        for column in 1..count {
+            sums[row][column] = cells[row][column] + sums[row - 1][column] + sums[row][column - 1] - sums[row - 1][column - 1];
         }
     }
 }
@@ -238,6 +234,7 @@ fn shortest(paths: Array<Array<Int>>, count: Int) -> Void {
 - El bucle no pone otra fila en ninguna tabla, y solo llama a funciones que son una sola operación aritmética, como `math.max`. Si llama a un método, a `print`, a una función con un `if` o a una función guardada en una variable, o si tiene un `switch` o un `$"..."`, busca la fila en cada vuelta.
 - Una fila que no existe solo falla cuando el programa la usa, en la misma vuelta y con el mismo mensaje de siempre. Un bucle con un `if` que se salta una fila que no existe, como la anterior a la primera, tarda más que sin esta mejora: hasta 1,7 veces con filas de 3 celdas, y 1,2 veces con 40. Usa para esas filas un bucle sin esa parte.
 - En un bucle sobre una columna, como `table[row][0]` para cada `row`, el programa comprueba la primera fila y la última antes del bucle, y la celda de cada una en su vuelta.
+- Un bucle que se queda con el número menor o mayor, como el de los caminos más cortos entre todos los pares de un grafo, primero [calcula varios elementos a la vez](#choices). Busca las filas una sola vez para las vueltas que quedan.
 
 Un solo arreglo con `row * width + column` sigue ocupando menos memoria, y sus filas están juntas.
 

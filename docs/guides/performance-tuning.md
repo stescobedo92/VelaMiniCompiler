@@ -98,6 +98,7 @@ Some loops run as before, one element at a time:
 - The body calls another function, prints or has a `break`, or the condition of the `while` is more than one comparison.
 - An `if` protects more work than what the loop does outside it. All the elements would pay for work that perhaps few of them need, such as `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
 - The body only copies elements, without a comparison or an operation.
+- The loop is in a function that creates an `Array<Bool>`, or an `Array<Int>` whose length is a number such as `Array<Int>(256)`, and only uses it by index or through `length`. That array has another optimization, and the loops of its function do not compute several elements at a time.
 
 A loop that writes in several arrays under a condition usually takes between 30% and 60% of the time that it took when nobody can guess the condition. When the condition repeats every few iterations, the processor guesses it, and the loop can take up to 1.8 times as long. With `--cpu x86-64-v3`, a loop over `Int` or `Double` hardly loses, because one instruction writes the chosen elements.
 
@@ -220,15 +221,10 @@ In a `for`, the gain starts with rows of two or three cells. A `while`, or a `fo
 An `Array<Array<Int>>` keeps each row in its own array, so `table[row][column]` finds the row first and the cell after it. When the row is the same in all the iterations, the inner loop finds it once:
 
 ```vela
-fn shortest(paths: Array<Array<Int>>, count: Int) -> Void {
-    for middle in 0..count {
-        for from in 0..count {
-            for to in 0..count {
-                let other = paths[from][middle] + paths[middle][to];
-                if other < paths[from][to] {
-                    paths[from][to] = other;
-                }
-            }
+fn areas(cells: Array<Array<Int>>, sums: Array<Array<Int>>, count: Int) -> Void {
+    for row in 1..count {
+        for column in 1..count {
+            sums[row][column] = cells[row][column] + sums[row - 1][column] + sums[row][column - 1] - sums[row - 1][column - 1];
         }
     }
 }
@@ -238,6 +234,7 @@ fn shortest(paths: Array<Array<Int>>, count: Int) -> Void {
 - The loop does not put another row in any table, and only calls functions that are one arithmetic expression, such as `math.max`. If it calls a method, `print`, a function with an `if` or a function that a variable keeps, or if it has a `switch` or a `$"..."`, it finds the row in each iteration.
 - A row that does not exist only fails when the program uses it, in the same iteration and with the same message as always. A loop with an `if` that skips a row that does not exist, such as the one before the first, takes longer than it would without this: up to 1.7 times as long with rows of 3 cells, and 1.2 times with 40. Give those rows a loop without that part.
 - In a loop over a column, as in `table[row][0]` for each `row`, the program checks the first and the last row before the loop, and the cell of each one in its iteration.
+- A loop that keeps the smaller or the greater number, such as the one of the shortest paths between all the pairs of a graph, [computes several elements at a time](#choices) first. It finds the rows once for the iterations that are left.
 
 One array with `row * width + column` still takes less memory, and its rows are together.
 
