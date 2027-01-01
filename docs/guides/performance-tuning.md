@@ -98,7 +98,7 @@ Some loops run as before, one element at a time:
 - The body calls another function, prints or has a `break`, or the condition of the `while` is more than one comparison.
 - An `if` protects more work than what the loop does outside it. All the elements would pay for work that perhaps few of them need, such as `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
 - The body only copies elements, without a comparison or an operation.
-- The loop is in a function that creates an `Array<Bool>`, or an `Array<Int>` whose length is a number such as `Array<Int>(256)`, and only uses it by index or through `length`. That array has another optimization, and the loops of its function do not compute several elements at a time.
+- The loop comes after an array that has another optimization in the same function: an `Array<Bool>` with [one bit per element](#bool-arrays), or an `Array<Int>` with those conditions whose length is a number of 16,384 or less, such as `Array<Int>(256)`.
 
 A loop that writes in several arrays under a condition usually takes between 30% and 60% of the time that it took when nobody can guess the condition. When the condition repeats every few iterations, the processor guesses it, and the loop can take up to 1.8 times as long. With `--cpu x86-64-v3`, a loop over `Int` or `Double` hardly loses, because one instruction writes the chosen elements.
 
@@ -202,7 +202,7 @@ Every index is checked. In a loop like the inner one, where each iteration chang
 - The index is made with `+`, `-` and `*`, and only the variable of the loop changes in it. In `values[order[i]]`, only `order[i]` is checked before the loop.
 - A condition limits the cells that it protects: `if column > 0 { total += table[cell - 1]; }` does not need the cell before the first one.
 - Walk the cells of a row in the inner loop. They are together in memory, and the ones of a column are not.
-- Put the loop in a function that receives the table. An `async fn` checks each index. An `Array<Bool>`, or an `Array<Int>` whose length is a number such as `Array<Int>(256)`, that a function creates and only uses by index or through `length` has another optimization instead of this one.
+- Put the loop in a function that receives the table. An `async fn` checks each index. An `Array<Bool>` with [one bit per element](#bool-arrays), or an `Array<Int>` with those conditions whose length is a number of 16,384 or less, such as `Array<Int>(256)`, has another optimization instead of this one.
 
 The check before the loop takes as long as a few iterations, so a loop that has fewer checks each cell. So does one with so much other work for each cell that nobody would notice the difference.
 

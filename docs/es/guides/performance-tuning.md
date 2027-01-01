@@ -98,7 +98,7 @@ Algunos bucles se ejecutan como antes, elemento a elemento:
 - El cuerpo llama a otra función, escribe en pantalla o tiene un `break`, o la condición del `while` es más que una comparación.
 - Un `if` protege más trabajo del que el bucle hace fuera de él. Todos los elementos pagarían un trabajo que quizá necesiten pocos, como en `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
 - El cuerpo solo copia elementos, sin comparar ni operar.
-- El bucle está en una función que crea un `Array<Bool>`, o un `Array<Int>` cuya longitud es un número, como `Array<Int>(256)`, y solo lo usa por índice o con `length`. Ese arreglo tiene otra optimización, y los bucles de su función no calculan varios elementos a la vez.
+- El bucle viene después de un arreglo que tiene otra optimización en la misma función: un `Array<Bool>` con [un bit por elemento](#bool-arrays), o un `Array<Int>` con esas mismas condiciones cuya longitud es un número de 16.384 o menos, como `Array<Int>(256)`.
 
 Un bucle que escribe en varios arreglos bajo una condición suele tardar entre el 30 % y el 60 % de lo que tardaba cuando nadie puede adivinar la condición. Cuando la condición se repite cada pocas vueltas, el procesador la adivina, y el bucle puede tardar hasta 1,8 veces lo que tardaba. Con `--cpu x86-64-v3`, un bucle sobre `Int` o `Double` apenas pierde, porque una sola instrucción escribe los elementos elegidos.
 
@@ -202,7 +202,7 @@ Todos los índices se comprueban. En un bucle como el interior, donde cada vuelt
 - El índice se calcula con `+`, `-` y `*`, y en él solo cambia la variable del bucle. En `values[order[i]]`, solo `order[i]` se comprueba antes del bucle.
 - Una condición limita las celdas que protege: `if column > 0 { total += table[cell - 1]; }` no necesita la celda anterior a la primera.
 - Recorre las celdas de una fila en el bucle interior. Están juntas en la memoria, y las de una columna no.
-- Pon el bucle en una función que reciba la tabla. Una `async fn` comprueba cada índice. Un `Array<Bool>`, o un `Array<Int>` cuya longitud es un número, como `Array<Int>(256)`, que una función crea y solo usa por índice o con `length` tiene otra optimización en lugar de esta.
+- Pon el bucle en una función que reciba la tabla. Una `async fn` comprueba cada índice. Un `Array<Bool>` con [un bit por elemento](#bool-arrays), o un `Array<Int>` con esas mismas condiciones cuya longitud es un número de 16.384 o menos, como `Array<Int>(256)`, tiene otra optimización en lugar de esta.
 
 La comprobación previa cuesta lo mismo que unas pocas vueltas, así que un bucle que tiene menos comprueba cada celda. También lo hace uno con tanto trabajo aparte para cada celda que nadie notaría la diferencia.
 
