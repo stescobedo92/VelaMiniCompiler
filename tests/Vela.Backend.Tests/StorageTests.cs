@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Vela.Core.Source;
 using Xunit;
 
@@ -142,6 +143,63 @@ public sealed class StorageTests
         var alias = code.Replace("a[64] = true;", "let other = a; other[64] = true;", StringComparison.Ordinal);
         Assert.DoesNotContain("VelaPackedFlags", GeneratedProgram.Generate(alias, true), StringComparison.Ordinal);
         Assert.Equal("True", GeneratedProgram.RunBothWays(alias).Trim());
+    }
+
+    // The function that finds the failure receives the arrays, which are not a VelaArray.
+    [Theory]
+    [InlineData("totals[order[i]] += 1.5;", "3.5;5;2;2")]
+    [InlineData("totals[order[i]] += Double(Int(2.9));", "4;6;2;2")]
+    [InlineData("totals[order[i]] *= Double(i) / Double(Long(SCALE));", "0;1;2;2")]
+    [InlineData("totals[order[order[i]]] -= 0.5 * Double(i);", "2;0.5;2;2")]
+    [InlineData("totals[if flags[i] { 1 } else { 0 }] += 1.5;", "5;3.5;2;2")]
+    [InlineData("totals[if flags[order[i]] { 3 } else { 2 }] -= Double(Int(2.9));", "2;2;0;-2")]
+    [InlineData("totals[order[i]] = totals[order[i]] * 1e200 * 1e200;", "Double multiplication")]
+    public void AnArrayWithAFormOfItsOwnSelectsTheElementOfASum(string statement, string expected)
+    {
+        var code = $$"""
+            const SCALE: Double = 2.5;
+            fn main() -> Void {
+                let totals = Array<Double>(4);
+                let order = Array<Int>(4);
+                let flags = Array<Bool>(2000);
+                flags[1] = true;
+                order[1] = 1;
+                order[2] = 1;
+                for i in 0..4 { totals[i] = 2.0; }
+                try { for i in 0..3 { {{statement}} } } catch VelaRuntimeException error { print(error.message); }
+                print($"{totals[0]};{totals[1]};{totals[2]};{totals[3]}");
+            }
+            """;
+        var generated = GeneratedProgram.Generate(code, optimize: true);
+        Assert.Contains("__velaArena.Take(4)", generated, StringComparison.Ordinal);
+        Assert.Contains("new VelaPackedFlags(", generated, StringComparison.Ordinal);
+        Assert.Contains(expected, GeneratedProgram.RunBothWays(code), StringComparison.Ordinal);
+    }
+
+    // It also receives the table that has the lists of a list, one of its rows, or the struct of a function value.
+    [Theory]
+    [InlineData("VelaListTable<int> rows", "for i in 0..4 { totals[rows[i].count] += 1.5 * Double(i); }", "0;1.5;3;4.5")]
+    [InlineData("VelaListTable<int> rows", "for i in 0..4 { totals[rows[i].count] += Double(Int(2.9)); }", "2;2;2;2")]
+    [InlineData("VelaListTable<int> rows", "for i in 1..4 { totals[rows.count - i] += Double(Int(2.9)); }", "0;2;2;2")]
+    [InlineData("VelaListRow<int> row", "for row in rows { totals[(row.count + 1) % 4] += 1.5; }", "1.5;1.5;1.5;1.5")]
+    [InlineData("VelaListRow<int> row", "for row in rows { totals[3 - row.count] += Double(Int(2.9)); }", "2;2;2;2")]
+    [InlineData("VelaListRow<int> row", "for row in rows { totals[3 - row.count] += 1.0; totals[3] += 1e308; }", "Double addition")]
+    [InlineData("__TFunction1 place", "add(totals, fn(i: Int) -> Int { return i % size; });", "13.5;16.5;10;0")]
+    public void AListOrAFunctionWithAFormOfItsOwnIsPartOfASum(string parameter, string statement, string expected)
+    {
+        var code = $$"""
+            fn add(totals: Array<Double>, place: Fn<(Int), Int>) -> Void { for i in 0..8 { totals[place(i)] += 1.5 + Double(i) * Double(Int(1.9)); } }
+            fn main() -> Void {
+                let size = 3;
+                let totals = Array<Double>(4);
+                let rows = List<List<Int>>();
+                for i in 0..4 { rows.append(List<Int>()); for j in 0..i { rows[i].append(j); } }
+                try { {{statement}} } catch VelaRuntimeException error { print(error.message); }
+                print($"{totals[0]};{totals[1]};{totals[2]};{totals[3]}");
+            }
+            """;
+        Assert.Matches($@"Exception __velaReplay\d+\([^)]*{Regex.Escape(parameter)}[,)]", GeneratedProgram.Generate(code, optimize: true));
+        Assert.Contains(expected, GeneratedProgram.RunBothWays(code), StringComparison.Ordinal);
     }
 
     [Theory]

@@ -117,6 +117,10 @@ while j <= n { composite[j] = true; j += i; }
 
 The loop can also go down, with a negative step, an index such as `n - 1 - i` or `j -= i`. The program tests the limits only once, and changes many elements at a time when the distance is less than 64 and the loop is long. Loops with 16 iterations or fewer run as before. So do loops that would leave the array, which fail in the same iteration. The value can be `true`, `false` or a variable. Another statement in the body, a computed value or an index such as `j * j` prevents this optimization. Check `--optimization-report` for `Packed` and `Filled`.
 
+## Multiply for a square {#squares}
+
+`x * x` is one multiplication. `math.pow(x, 2.0)` calls a function that accepts any exponent and takes about 25 times longer. The compiler does not replace one with the other, because the last digit can change: it was different for 7 of every 10,000 numbers on Linux and for 4 on Windows. `x * x` is always the `Double` closest to the exact square. When the square is too large for a `Double`, both fail. The same advice applies to `x * x * x`, which rounds twice, if your program accepts a different last digit.
+
 ## Time one batch at a time {#example}
 
 Save this as `visits.vela`. It measures the creation and filling of both collections. The [monotonic clock](./date-and-time#elapsed) stops before the checks. The program prints the samples in microseconds after the last batch, then sorts them for the summary.
