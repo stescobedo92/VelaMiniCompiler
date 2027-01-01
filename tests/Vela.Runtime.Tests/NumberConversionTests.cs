@@ -33,6 +33,7 @@ public sealed class NumberConversionTests
     public void DoublesInsideATextAreWrittenAsDotNetDoes()
     {
         Span<char> room = stackalloc char[24];
+        var almostFull = new string('x', 220);
         foreach (var value in Doubles())
         {
             var expected = value.ToString(CultureInfo.InvariantCulture);
@@ -40,6 +41,11 @@ public sealed class NumberConversionTests
             Assert.Equal("n" + expected, VelaNumberText.Join("n", new VelaReal(value)));
             Assert.Equal($"{expected};{expected}.", string.Create(CultureInfo.InvariantCulture, $"{new VelaReal(value)};{new VelaReal(value)}."));
             Assert.Equal(expected, new VelaReal(value).ToString());
+
+            // A printed line asks again with more room when the number does not fit in the usual one.
+            VelaLine line = $"{new VelaReal(value)};{almostFull}{new VelaReal(value)}{new VelaReal(value)}.";
+            Assert.Equal($"{expected};{almostFull}{expected}{expected}.", line.Text.ToString());
+            line.Free();
 
             Assert.True(new VelaReal(value).TryFormat(room[..expected.Length], out var written, default, null));
             Assert.Equal(expected, room[..written]);

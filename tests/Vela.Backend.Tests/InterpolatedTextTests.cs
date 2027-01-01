@@ -78,6 +78,33 @@ public sealed class InterpolatedTextTests
     }
 
     [Fact]
+    public void ADoubleOfAPrintedLineIsWrittenInTheShortWay()
+    {
+        // The line has room for 256 characters at first, so the numbers are before its end, across it and after it.
+        const string Source = """
+            include vela.core.text;
+            fn show(name: Text, real: Double) -> Void { print($"{name}{real};{real}"); }
+            fn main() -> Void {
+                for length in 230..260 { show(text.repeat("x", length), 0.1 + 0.2); }
+                show("", -0.0);
+                show("price ", 19.99);
+                show("", 1.7976931348623157e308);
+            }
+            """;
+        var printed = GeneratedProgram.Generate(Source, optimize: true).Split('\n').Single(static line => line.Contains("VelaConsole.WriteLine($\"", StringComparison.Ordinal));
+        Assert.Contains("{" + Real + "};{" + Real + "}", printed, StringComparison.Ordinal);
+
+        var lines = GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n").TrimEnd().Split('\n');
+        Assert.Equal(33, lines.Length);
+        for (var index = 0; index < 30; index++)
+        {
+            Assert.Equal(new string('x', 230 + index) + "0.30000000000000004;0.30000000000000004", lines[index]);
+        }
+
+        Assert.Equal(["-0;-0", "price 19.99;19.99", "1.7976931348623157E+308;1.7976931348623157E+308"], lines[30..]);
+    }
+
+    [Fact]
     public void TheCultureOfTheSystemDoesNotChangeTheText()
     {
         var previous = CultureInfo.CurrentCulture;
