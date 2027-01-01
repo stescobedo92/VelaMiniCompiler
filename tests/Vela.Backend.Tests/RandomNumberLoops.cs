@@ -119,13 +119,23 @@ internal sealed class RandomNumberLoops(int seed)
         }
 
         Line(depth + 1, $"for j in {Pick(["0", "0", "0", "1", "2"])}..{Pick(["w", "w", "w", "w - 1", "w - i"])} {{");
+        var read = Element("b", row, "j");
+        var written = Element("c", "i", "j");
+        if (!isList && _random.Next(3) == 0)
+        {
+            Line(depth + 2, $"let start = {row} * w{Pick([" + 1", " - 1", " + 2147483500", string.Empty])};");
+            Line(depth + 2, "let at = start + j;");
+            Line(depth + 2, "let to = i * w + j;");
+            (read, written) = ("b[at]", Pick([written, "c[to]"]));
+        }
+
         var factor = Pick([.. names]);
-        var other = Pick([Element("b", row, "j"), Element("b", row, "j"), Element("b", row, "j"), Element("a", "i", "k"), Element("c", row, "j"), $"(-{Element("b", row, "j")})"]);
+        var other = Pick([read, read, read, Element("a", "i", "k"), Element("c", row, "j"), $"(-{read})"]);
         var value = Pick([
             $"{factor} * {other}", $"{factor} * {other}", $"{other} * {factor}", $"{other} / {factor}", $"{factor} / {other}",
-            $"{factor} * {other} + {Element("a", row, "j")}", $"({factor} + {other}) * 0.5", other, $"{factor} * {other} * {Pick([.. names])}", $"math.sqrt({other})",
+            $"{factor} * {other} + {Element("a", row, "j")}", $"({factor} + {other}) * 0.5", other, factor, $"{factor} * {other} * {Pick([.. names])}", $"math.sqrt({other})",
             $"{factor} * {(isList ? $"pick(b[{row}], j)" : $"pick(b, {row} * w + j)")}", isList ? "pick(c[i], 0) * y" : $"{factor} * pick(c, {row} * w + j)"]);
-        Line(depth + 2, $"{Element("c", "i", "j")} {Pick(["+=", "+=", "+=", "-=", "-=", "*=", "="])} {value};");
+        Line(depth + 2, $"{written} {Pick(["+=", "+=", "+=", "-=", "-=", "*=", "="])} {value};");
         Line(depth + 1, "}");
         Line(depth, "}");
         if (isNested)

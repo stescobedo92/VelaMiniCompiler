@@ -43,9 +43,6 @@ internal sealed partial class CSharpEmitter
     private const int PlaceInstructions = 14;
     private const int LeastChoiceIterations = 12;
 
-    // An index that is a sum of others has their code, so the code could double with each name.
-    private const int MaximumIndexNodes = 40;
-
     // The smallest vectors, in bytes. The compiler does not know which ones the program will have.
     private const int LeastVectorSize = 16;
 
@@ -232,9 +229,6 @@ internal sealed partial class CSharpEmitter
         /// body of an <c>if</c> often compute the same.
         /// </summary>
         public Dictionary<string, (Func<int, string> Result, List<HashSet<string>> Tested)> Results { get; } = new(StringComparer.Ordinal);
-
-        /// <summary>Gets how many nodes the value of each name of an index has, with the ones of the names that it uses.</summary>
-        public Dictionary<string, int> IndexNodes { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Gets the names that the body has used or declared.</summary>
         public HashSet<string> Used { get; } = new(StringComparer.Ordinal);
@@ -453,13 +447,10 @@ internal sealed partial class CSharpEmitter
             && EmitExpression(initializer, names.First) is var from && EmitExpression(initializer, names.Last) is var to && ElementIndex(from) is not null && ElementIndex(to) is not null)
         {
             // It can be the index of an element.
-            var nodes = OperationTree.Walk(initializer).Sum(node => node is NameExpressionSyntax used ? loop.IndexNodes.GetValueOrDefault(used.Identifier.Text, 1) : 1);
-            if ((annotation is not null && TextOf(annotation) != from.Type.Name) || nodes > MaximumIndexNodes)
+            if ((annotation is not null && TextOf(annotation) != from.Type.Name) || !names.Sizes.TryAdd(name, initializer))
             {
                 return false;
             }
-
-            loop.IndexNodes.Add(name, nodes);
 
             RequireNoOverflow(from, names.Conditions);
             RequireNoOverflow(to, names.Conditions);
@@ -1157,7 +1148,7 @@ internal sealed partial class CSharpEmitter
             lines.Add("        {");
             foreach (var window in note)
             {
-                var call = $"VelaChoices.NoteChange({window.Collection});";
+                var call = $"VelaLoops.NoteChange({window.Collection});";
                 lines.Add("            " + (window.IsAlwaysWritten ? call : $"if ({VectorClass}.AsVectorByte({window.Name}Changed) != {VectorClass}<byte>.Zero)"));
                 if (!window.IsAlwaysWritten)
                 {

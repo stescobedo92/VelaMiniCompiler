@@ -124,6 +124,7 @@ internal sealed partial class CSharpEmitter
             return new ExpressionResult(type, Single());
         }
 
+        var known = KnownResult(operation, type, left.Known, right.Known);
         if (operation is TokenKind.Slash or TokenKind.Percent && rightValue.IsVerifiable)
         {
             // A number divided by infinity is zero, which hides the failure of the divisor.
@@ -132,7 +133,7 @@ internal sealed partial class CSharpEmitter
 
         if (!PureValue.CanRunTogether(leftValue, rightValue))
         {
-            return new ExpressionResult(type, Single());
+            return new ExpressionResult(type, Single()) { Known = known };
         }
 
         var carries = operation is TokenKind.Slash or TokenKind.Percent ? leftValue.Carries : null;
@@ -144,8 +145,58 @@ internal sealed partial class CSharpEmitter
             location) with
         {
             IsNotNegative = operation is TokenKind.Plus or TokenKind.Star or TokenKind.Slash && left.IsNotNegative && right.IsNotNegative
-                || (operation == TokenKind.Star && leftValue.Kept.Count == 0 && leftValue.Code == rightValue.Code)
+                || (operation == TokenKind.Star && leftValue.Kept.Count == 0 && leftValue.Code == rightValue.Code),
+            Known = known
         };
+    }
+
+    /// <summary>
+    /// Returns the result that an operation on known numbers has when the program runs, or null when it fails. Every processor
+    /// gives the same one, because IEEE 754 defines it and a remainder is exact.
+    /// </summary>
+    private static double? KnownResult(TokenKind operation, VelaType type, double? left, double? right)
+    {
+        var result = operation switch
+        {
+            TokenKind.Plus => left + right,
+            TokenKind.Minus => left - right,
+            TokenKind.Star => left * right,
+            TokenKind.Slash => left / right,
+            TokenKind.Percent => left % right,
+            _ => null
+        };
+        return Rounded(type, result);
+    }
+
+    /// <summary>Returns the result of a function whose exact value IEEE 754 also defines, or null when it fails.</summary>
+    private static double? KnownResult(string function, VelaType type, double? value) => value is not { } number ? null : Rounded(type, function switch
+    {
+        "sqrt" => Math.Sqrt(number),
+        "abs" => Math.Abs(number),
+        "round" => Math.Round(number, MidpointRounding.AwayFromZero),
+        "round_even" => Math.Round(number, MidpointRounding.ToEven),
+        "floor" => Math.Floor(number),
+        "ceil" => Math.Ceiling(number),
+        "truncate" => Math.Truncate(number),
+        _ => null
+    });
+
+    /// <summary>Returns the smaller or the larger of two numbers, or null when the compiler does not know both.</summary>
+    private static double? KnownResult(string function, double? left, double? right) => (function, left, right) switch
+    {
+        ("min", { } one, { } other) => Math.Min(one, other),
+        ("max", { } one, { } other) => Math.Max(one, other),
+        _ => null
+    };
+
+    /// <summary>
+    /// Returns a known number as a type stores it, or null when it is not finite. An operation on two numbers of type Float gives
+    /// the same Float when a Double keeps the result first.
+    /// </summary>
+    private static double? Rounded(VelaType type, double? value)
+    {
+        var rounded = type.IsSameAs(VelaType.Float) ? (float?)value : value;
+        return rounded is { } number && double.IsFinite(number) ? number : null;
     }
 
     /// <summary>
@@ -325,7 +376,7 @@ internal sealed partial class CSharpEmitter
                 PureValue.From($"(-{value.Code})", value, checks: 1, isVerifiable: true),
                 $"VelaReplay.Negate({operand.CheckedCode}, {location})",
                 () => $"VelaNumeric.Negate({operand.Code}, {location})",
-                location)
+                location) with { Known = -operand.Known }
             : new ExpressionResult(operand.Type, $"VelaNumeric.Negate({operand.Code}, {location})");
     }
 
@@ -354,7 +405,8 @@ internal sealed partial class CSharpEmitter
                     () => $"VelaMath.Sqrt({arguments[0].Code}, {location})",
                     location) with
                 {
-                    IsNotNegative = true
+                    IsNotNegative = true,
+                    Known = KnownResult(function, type, arguments[0].Known)
                 };
             case "abs":
                 return Verified(
@@ -364,7 +416,8 @@ internal sealed partial class CSharpEmitter
                     () => $"VelaMath.Abs({arguments[0].Code})",
                     location) with
                 {
-                    IsNotNegative = true
+                    IsNotNegative = true,
+                    Known = KnownResult(function, type, arguments[0].Known)
                 };
             case "round" or "round_even" or "floor" or "ceil" or "truncate":
                 // These functions keep infinity and NaN, so a later test still finds the failure of the operand.
@@ -374,7 +427,7 @@ internal sealed partial class CSharpEmitter
                     PureValue.From($"VelaMath.{rounding}({first.Code})", first, isVerifiable: first.IsVerifiable, mayBeMissing: first.MayBeMissing),
                     $"VelaMath.{rounding}({arguments[0].CheckedCode})",
                     () => $"VelaMath.{rounding}({arguments[0].Code})",
-                    location);
+                    location) with { Known = KnownResult(function, type, arguments[0].Known) };
             case "min" or "max":
                 if (first.Kept.Count > 0 || values[1]!.Kept.Count > 0)
                 {
@@ -390,7 +443,7 @@ internal sealed partial class CSharpEmitter
                     PureValue.Combine($"global::System.Math.{method}({left.Code}, {right.Code})", left, right, mayBeMissing: left.MayBeMissing || right.MayBeMissing, carries: []),
                     $"VelaMath.{method}({arguments[0].CheckedCode}, {arguments[1].CheckedCode})",
                     () => $"VelaMath.{method}({arguments[0].Code}, {arguments[1].Code})",
-                    location);
+                    location) with { Known = KnownResult(function, arguments[0].Known, arguments[1].Known) };
             default:
                 return null;
         }
@@ -406,7 +459,11 @@ internal sealed partial class CSharpEmitter
 
         if (value.IntConstant is int constant && TryFormatWidenedConstant(target, constant, out var literal))
         {
-            return new ExpressionResult(target, literal, IsConstant: true) { Range = HasRange(target) ? ValueRange.Of(constant) : null };
+            return new ExpressionResult(target, literal, IsConstant: true)
+            {
+                Range = HasRange(target) ? ValueRange.Of(constant) : null,
+                Known = IsReal(target) ? constant : null
+            };
         }
 
         var method = target.Name switch
@@ -433,8 +490,14 @@ internal sealed partial class CSharpEmitter
                 CheckedCode = value.IsChecked ? $"(({type})({value.CheckedCode}))" : null!,
                 Range = HasRange(target) ? RangeOf(value) : null,
                 Pure = PureOf(value) is { } pure ? PureValue.From($"(({type})({pure.Code}))", pure) : null,
-                IsNotNegative = IsReal(target) && RangeOf(value).Min >= 0
+                IsNotNegative = IsReal(target) && RangeOf(value).Min >= 0,
+                Known = KnownReal(target, value)
             };
+        }
+
+        if (_optimize && KnownWhole(target, value.Known) is { } whole)
+        {
+            return whole;
         }
 
         var location = SourceLocationCode(source);
@@ -445,13 +508,51 @@ internal sealed partial class CSharpEmitter
                 PureValue.From($"(({CSharpType(target)})({real.Code}))", real, checks: 1, isVerifiable: true),
                 $"VelaReplay.{method}({value.CheckedCode}, {location})",
                 () => $"VelaNumeric.{method}({value.Code}, {location})",
-                location);
+                location) with { Known = Rounded(target, value.Known) };
         }
 
         return new ExpressionResult(target, $"VelaNumeric.{method}({value.Code}, {location})")
         {
             Range = HasRange(target) && HasRange(value.Type) ? RangeOf(value).Intersect(FullRange(target)) : null
         };
+    }
+
+    /// <summary>
+    /// Returns the Double or the Float of a whole number that can only have one value, or null when the program has to compute the
+    /// number, because an operation fails or calls something. The conversion rounds a Long only once.
+    /// </summary>
+    private static double? KnownReal(VelaType target, ExpressionResult whole)
+    {
+        var range = RangeOf(whole);
+        return !IsReal(target) || range.Min != range.Max || PureOf(whole) is null ? null
+            : target.IsSameAs(VelaType.Float) ? (float)range.Min
+            : (double)range.Min;
+    }
+
+    /// <summary>
+    /// Returns the whole number of a Double or a Float that the compiler knows, or null when the program has to report that it
+    /// does not fit. .NET does not do the conversion when it compiles, and dividing by a number that it does not know is slow.
+    /// </summary>
+    private static ExpressionResult? KnownWhole(VelaType target, double? value)
+    {
+        (ValueRange Range, string Suffix)? type = target.Name switch
+        {
+            "Int" => (ValueRange.Int, string.Empty),
+            "UInt" => (new ValueRange(0, uint.MaxValue), "U"),
+            "Long" => (ValueRange.Long, "L"),
+            _ => null
+        };
+
+        // The first number that is not a Long is 2^63.
+        if (type is not var (range, suffix) || value is not (>= long.MinValue and < 9223372036854775808d) || !range.Contains((long)value.Value))
+        {
+            return null;
+        }
+
+        var whole = (long)value.Value;
+        var digits = whole.ToString(CultureInfo.InvariantCulture) + suffix;
+        var code = whole < 0 ? $"({digits})" : digits;
+        return new ExpressionResult(target, code) { Range = HasRange(target) ? ValueRange.Of(whole) : null, Pure = new PureValue(code) };
     }
 
     private ExpressionResult Coerce(VelaType expected, ExpressionResult actual, SyntaxNode source) => expected.IsSameAs(actual.Type)
@@ -825,8 +926,18 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("}");
     }
 
-    // An index of 64 bits stands for an Int.
-    private static string ReplayType(VariableSymbol variable) => variable.Value is { IsReadBefore: true } ? "long" : CSharpType(variable.Type);
+    // An index of 64 bits stands for an Int, and a function can keep an array or a list in a form of its own, or receive the
+    // struct of a function value.
+    private static string ReplayType(VariableSymbol variable) => variable switch
+    {
+        { Value.IsReadBefore: true } => "long",
+        { Value.Function: { } create } => create().Type,
+        { IsSpan: true } => "VelaLocalInts",
+        { IsPacked: true } => "VelaPackedFlags",
+        { Place: ListPlace.Table, Type.TypeArguments: [{ TypeArguments: [var element] }] } => $"VelaListTable<{CSharpType(element)}>",
+        { Place: ListPlace.Row, Type.TypeArguments: [var element] } => $"VelaListRow<{CSharpType(element)}>",
+        _ => CSharpType(variable.Type)
+    };
 
     /// <summary>Whether the code is the name of a variable, and not a value such as the <c>true</c> of a constant.</summary>
     private static bool IsCSharpName(string code) => code.Length > 0 && code is not ("true" or "false") && (char.IsLetter(code[0]) || code[0] is '_' or '@') && code.AsSpan(1).IndexOfAnyExcept(NameCharacters) < 0;

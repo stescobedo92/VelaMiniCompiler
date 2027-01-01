@@ -150,6 +150,11 @@ public static partial class VelaTextOperations
     /// <summary>Writes the result of <see cref="VelaMath.Round(double, int, string)"/> with a fixed quantity of decimals.</summary>
     public static string FormatDouble(double value, int decimals, string sourceLocation)
     {
+        if ((uint)decimals <= VelaMath.DoubleDigits && VelaRealText.TryFixed(value, decimals) is { } text)
+        {
+            return text;
+        }
+
         // The format of .NET rounds halves to even. The zero removes the sign of a negative number that rounds to zero.
         var rounded = VelaMath.Round(value, decimals, sourceLocation) + 0d;
         return rounded.ToString(FixedFormats[decimals], CultureInfo.InvariantCulture);

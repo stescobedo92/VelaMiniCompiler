@@ -38,6 +38,8 @@ internal sealed partial class CSharpEmitter
 
         public Scope Scope { get; } = scope;
 
+        public IndexSizes Sizes { get; } = new();
+
         public List<string> Setup { get; } = [];
 
         public List<string> Conditions { get; } = [];
@@ -259,7 +261,7 @@ internal sealed partial class CSharpEmitter
 
         if (value.Type.IsSameAs(VelaType.Int))
         {
-            if (ElementIndex(value) is null)
+            if (ElementIndex(value) is null || !iteration.Sizes.TryAdd(name, let.Initializer))
             {
                 return false;
             }
@@ -344,6 +346,8 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
+        // The variables can have another value in each iteration, which tests its own.
+        written.Conditions.Clear();
         written.Element = element;
         if (VectorWindow(target, written) is not { } place)
         {
@@ -386,6 +390,13 @@ internal sealed partial class CSharpEmitter
             (read.Contains(prefix, StringComparison.Ordinal) ? conditions : written.Conditions).Add($"VelaLoops.AreApart({written.Target}, VelaLoops.All({read}))");
         }
 
+        // An iteration that adds the same number to all the elements has nothing to test.
+        string[] test = conditions.Count == 0
+            ? []
+            : [$"                if (!({string.Join(" && ", conditions)}))", "                {", "                    break;", "                }", string.Empty];
+        string[] note = written.WrittenList is null
+            ? []
+            : [$"            if ({start} > {before})", "            {", $"                VelaLoops.NoteChange({written.WrittenList});", "            }", string.Empty];
         List<string> work =
         [
             $"if (VelaLoops.CanJoin<{type}>({start}, {end}, {count}))",
@@ -404,11 +415,7 @@ internal sealed partial class CSharpEmitter
             $"            for (; {start} < {stop}; {start} += {group})",
             "            {",
             .. setup.Select(static line => "                " + line),
-            $"                if (!({string.Join(" && ", conditions)}))",
-            "                {",
-            "                    break;",
-            "                }",
-            string.Empty,
+            .. test,
             .. references.Select(static line => "                " + line),
             $"                nint {position} = 0;",
             $"                for (; {position} <= (nint){count} - {block}; {position} += {block})",
@@ -430,6 +437,7 @@ internal sealed partial class CSharpEmitter
             "                break;",
             "            }",
             string.Empty,
+            .. note,
             $"            if ({start} < {stop})",
             "            {",
             "                break;",
@@ -445,7 +453,10 @@ internal sealed partial class CSharpEmitter
         VectorLoop ElementsOf(JoinedIteration iteration, string suffix)
         {
             var name = inner.Identifier.Text;
-            return new VectorLoop($"{prefix}_{suffix}", name, IterationScope(iteration.Scope, name, symbol, first), IterationScope(iteration.Scope, name, symbol, last), count, position);
+            return new VectorLoop($"{prefix}_{suffix}", name, IterationScope(iteration.Scope, name, symbol, first), IterationScope(iteration.Scope, name, symbol, last), count, position)
+            {
+                Sizes = new IndexSizes(iteration.Sizes)
+            };
         }
     }
 }

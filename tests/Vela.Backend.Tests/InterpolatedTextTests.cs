@@ -10,6 +10,7 @@ public sealed class InterpolatedTextTests
     private const string Joined = "string.Concat(";
     private const string WithNumbers = "VelaNumberText.Join(";
     private const string OnlyNumber = ".ToString(global::System.Globalization.CultureInfo.InvariantCulture)";
+    private const string Real = "new VelaReal(real)";
 
     [Theory]
     [InlineData("{name}", " ?? string.Empty)")]
@@ -17,7 +18,7 @@ public sealed class InterpolatedTextTests
     [InlineData("{whole}", OnlyNumber)]
     [InlineData("{-long}", OnlyNumber)]
     [InlineData("{unsigned}", OnlyNumber)]
-    [InlineData("{real}", OnlyNumber)]
+    [InlineData("{real}", "VelaNumberText.Of(real)")]
     [InlineData("{single}", OnlyNumber)]
     [InlineData("{money}", "VelaNumberText.Of(")]
     [InlineData("{name}{name}", Joined)]
@@ -28,7 +29,7 @@ public sealed class InterpolatedTextTests
     [InlineData("{whole}n", WithNumbers)]
     [InlineData("{name}:{long}", WithNumbers)]
     [InlineData("({unsigned})", WithNumbers)]
-    [InlineData("{real} {name}", WithNumbers)]
+    [InlineData("{real} {name}", WithNumbers + Real)]
     [InlineData("{single} {name}.", WithNumbers)]
     [InlineData("{name} {money}.", WithNumbers)]
     [InlineData("{{{name}{whole}}}", WithNumbers)]
@@ -50,6 +51,8 @@ public sealed class InterpolatedTextTests
     [InlineData("{name}{maybe}", General)]
     [InlineData("{numbers.count} {color}", General)]
     [InlineData("{pair}", General)]
+    [InlineData("{real}{real}", General + "{" + Real + "}{" + Real + "}")]
+    [InlineData("{real}; {maybe} {if flag { real } else { 1.5 }}", General + "{" + Real + "}; ")]
     public void TheTextIsTheSameHoweverItIsCreated(string text, string expected)
     {
         var source = $$"""
@@ -72,6 +75,33 @@ public sealed class InterpolatedTextTests
         _ = GeneratedProgram.RunBothWays(source);
 
         static string Line(string generated) => generated.Split('\n').Single(static line => line.Contains("\"[\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ADoubleOfAPrintedLineIsWrittenInTheShortWay()
+    {
+        // The line has room for 256 characters at first, so the numbers are before its end, across it and after it.
+        const string Source = """
+            include vela.core.text;
+            fn show(name: Text, real: Double) -> Void { print($"{name}{real};{real}"); }
+            fn main() -> Void {
+                for length in 230..260 { show(text.repeat("x", length), 0.1 + 0.2); }
+                show("", -0.0);
+                show("price ", 19.99);
+                show("", 1.7976931348623157e308);
+            }
+            """;
+        var printed = GeneratedProgram.Generate(Source, optimize: true).Split('\n').Single(static line => line.Contains("VelaConsole.WriteLine($\"", StringComparison.Ordinal));
+        Assert.Contains("{" + Real + "};{" + Real + "}", printed, StringComparison.Ordinal);
+
+        var lines = GeneratedProgram.RunBothWays(Source).ReplaceLineEndings("\n").TrimEnd().Split('\n');
+        Assert.Equal(33, lines.Length);
+        for (var index = 0; index < 30; index++)
+        {
+            Assert.Equal(new string('x', 230 + index) + "0.30000000000000004;0.30000000000000004", lines[index]);
+        }
+
+        Assert.Equal(["-0;-0", "price 19.99;19.99", "1.7976931348623157E+308;1.7976931348623157E+308"], lines[30..]);
     }
 
     [Fact]

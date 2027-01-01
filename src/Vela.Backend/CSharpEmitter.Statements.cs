@@ -269,6 +269,7 @@ internal sealed partial class CSharpEmitter
         }
 
         SetRange(scope, symbol, value);
+        symbol.Known = mutable ? null : value.Known;
         if (TryScratch(local, symbol, value, following))
         {
             return;
