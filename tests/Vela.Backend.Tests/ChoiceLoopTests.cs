@@ -430,8 +430,9 @@ public sealed class ChoiceLoopTests
             }
             """;
         var generated = GeneratedProgram.Generate(source, optimize: true);
-        Assert.Equal(isRewritten ? 3 : 1, generated.Split("VelaChoices.HasBlocks").Length);
-        Assert.Contains("__velaLinear", generated, StringComparison.Ordinal);
+        var function = generated[generated.IndexOf(" int loop(", StringComparison.Ordinal)..generated.IndexOf(" void main(", StringComparison.Ordinal)];
+        Assert.Equal(isRewritten ? 3 : 1, function.Split("VelaChoices.HasBlocks").Length);
+        Assert.Contains("__velaLinear", function, StringComparison.Ordinal);
         _ = isRewritten ? RunBothWays(source, 90) : GeneratedProgram.RunBothWays(source);
     }
 
