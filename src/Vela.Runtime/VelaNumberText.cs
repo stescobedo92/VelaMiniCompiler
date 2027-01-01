@@ -31,6 +31,10 @@ public static class VelaNumberText
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static string Of(decimal number) => number.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>Returns the text of a number.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static string Of(double number) => VelaRealText.Shortest(number);
+
     /// <summary>Returns the number and the text after it.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static string Join<T>(T number, string a)

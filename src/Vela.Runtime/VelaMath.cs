@@ -8,7 +8,7 @@ namespace Vela.Runtime;
 public static partial class VelaMath
 {
     internal const int DecimalDigits = 28;
-    private const int DoubleDigits = 15;
+    internal const int DoubleDigits = 15;
     private const int FloatDigits = 6;
 
     public static float Round(float value) => MathF.Round(value, MidpointRounding.AwayFromZero);

@@ -77,8 +77,7 @@ public static class VelaTextView
         long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var result) ? Option.Some(result) : Option.None<long>();
 
     /// <summary>Reads a Double that is not infinite or NaN.</summary>
-    public static Option<double> TryParseDouble(ReadOnlySpan<char> value) =>
-        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) && double.IsFinite(result) ? Option.Some(result) : Option.None<double>();
+    public static Option<double> TryParseDouble(ReadOnlySpan<char> value) => VelaRealReader.Read(value);
 
     /// <summary>Reads a Bool.</summary>
     public static Option<bool> TryParseBool(ReadOnlySpan<char> value) =>
