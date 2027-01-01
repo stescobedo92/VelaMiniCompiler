@@ -1036,7 +1036,7 @@ internal sealed partial class CSharpEmitter
             _writer.AppendGenerated(normalLoop);
             _writer.WriteLine("}");
         }
-        else if (!_localStorage && ChoiceLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName) is { } choices)
+        else if (ChoiceLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName) is { } choices)
         {
             // Nothing in this loop ends it, so the tests of its indexes go right before the iterations that the blocks leave.
             if (linear is not null && LinearForText(loop, range, linear, loopScope, loopVariable, returnType) is { } linearLoop)
