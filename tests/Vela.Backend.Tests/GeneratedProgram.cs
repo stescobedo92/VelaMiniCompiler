@@ -50,17 +50,18 @@ internal static class GeneratedProgram
 
     static GeneratedProgram() => ThreadOutput.Install();
 
-    public static string Generate(string source, bool optimize)
+    public static string Generate(string source, bool optimize, string path = "program.vela")
     {
-        var compilation = VelaCompiler.Compile(new SourceText(source, "program.vela"), new VelaCompileOptions { Optimize = optimize });
+        var compilation = VelaCompiler.Compile(new SourceText(source, path), new VelaCompileOptions { Optimize = optimize });
         Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics
             .Where(static diagnostic => !diagnostic.Code.StartsWith("VELW", StringComparison.Ordinal))
-            .Select(diagnostic => $"{diagnostic.Code} {new SourceText(source, "program.vela").GetLocation(diagnostic.Span)}: {diagnostic.Message}")));
+            .Select(diagnostic => $"{diagnostic.Code} {new SourceText(source, path).GetLocation(diagnostic.Span)}: {diagnostic.Message}")));
         return compilation.GeneratedSource!;
     }
 
     /// <summary>Runs a program and returns what it writes to the console, with its exit code when it is not 0.</summary>
-    public static string Run(string source, bool optimize) => Prepare(source, optimize)();
+    /// <param name="change">Changes the generated code, for a value that only other code can give to a program.</param>
+    public static string Run(string source, bool optimize, Func<string, string>? change = null) => Prepare(source, optimize, change)();
 
     /// <summary>Runs a program with several files and returns what it writes to the console.</summary>
     public static string Run(IReadOnlyList<VelaSourceDocument> files, bool optimize)
@@ -133,10 +134,10 @@ internal static class GeneratedProgram
     }
 
     /// <summary>Checks that the optimizer changes neither the results nor the failures, and returns the output.</summary>
-    public static string RunBothWays(string source)
+    public static string RunBothWays(string source, Func<string, string>? change = null)
     {
-        var expected = Run(source, optimize: false);
-        var actual = Run(source, optimize: true);
+        var expected = Run(source, optimize: false, change);
+        var actual = Run(source, optimize: true, change);
         Assert.Equal(expected, actual);
         return actual;
     }
