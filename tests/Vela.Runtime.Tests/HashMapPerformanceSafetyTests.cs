@@ -29,6 +29,37 @@ public sealed class HashMapPerformanceSafetyTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ASearchTellsAMissingKeyFromAValueThatIsZero(bool input)
+    {
+        var numbers = input ? VelaHashMap.ForInput<int, int>() : new VelaHashMap<int, int>();
+        var names = input ? VelaHashMap.ForInput<string, string?>() : new VelaHashMap<string, string?>();
+        Assert.False(numbers.TryFind(0, out var number));
+        Assert.Equal(0, number);
+        Assert.False(names.TryFind("a", out var name));
+        Assert.Null(name);
+
+        numbers[0] = 0;
+        numbers[-1] = 5;
+        names["a"] = null;
+        names["b"] = "c";
+        Assert.True(numbers.TryFind(0, out number));
+        Assert.Equal(0, number);
+        Assert.True(numbers.TryFind(-1, out number));
+        Assert.Equal(5, number);
+        Assert.True(names.TryFind("a", out name));
+        Assert.Null(name);
+        Assert.True(names.TryFind("b", out name));
+        Assert.Equal("c", name);
+
+        Assert.True(numbers.Remove(-1));
+        Assert.False(numbers.TryFind(-1, out number));
+        Assert.Equal(0, number);
+        Assert.Equal(1, numbers.Count);
+    }
+
+    [Theory]
     [InlineData(int.MaxValue, 1)]
     [InlineData(int.MinValue, -1)]
     public void OverflowLeavesTheOldValueAndTheMapCanStillChange(int first, int amount)

@@ -126,6 +126,12 @@ internal sealed partial class CSharpEmitter
             ? _modules.ResolveAlias(alias.Identifier)
             : null;
 
+    /// <summary>
+    /// Whether a name before a call means a module of the library or a package. It does also when a variable has that name.
+    /// </summary>
+    private bool IsLibrary(ExpressionSyntax receiver) => receiver is NameExpressionSyntax { Identifier.Text: var alias }
+        && (_coreModuleAliases.ContainsKey(alias) || _importsByAlias.ContainsKey(alias) || _sourcePackageAliases.ContainsKey(alias));
+
     /// <summary>Returns the enum that <c>Enum</c> or <c>alias.Enum</c> names before a member, or null.</summary>
     private EnumSymbol? ResolveEnum(ExpressionSyntax receiver, Scope scope, out SyntaxToken name)
     {

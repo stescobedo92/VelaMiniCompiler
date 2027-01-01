@@ -199,7 +199,7 @@ internal sealed partial class CSharpEmitter
             case HirEvaluate eval:
                 return EmitExpressionStatement(eval.Expression, scope, returnType, isTail);
             case HirBranch conditional:
-                return EmitIf(conditional, scope, returnType, isTail);
+                return EmitIf(conditional, scope, returnType, isTail, following);
             case HirFor loop:
                 EmitFor(loop, scope, returnType);
                 return false;
@@ -674,14 +674,14 @@ internal sealed partial class CSharpEmitter
         _ => false
     };
 
-    private bool EmitIf(HirBranch conditional, Scope scope, VelaType returnType, bool isTail)
+    private bool EmitIf(HirBranch conditional, Scope scope, VelaType returnType, bool isTail, ReadOnlySpan<HirStatement> following)
     {
-        if (TryEmitChoice(conditional, scope))
+        if (TryEmitChoice(conditional, scope) || ((!isTail || returnType.IsSameAs(VelaType.Unit)) && TryEmitMapSum(conditional, scope)))
         {
             return false;
         }
 
-        var condition = EmitExpression(conditional.Condition, scope);
+        var condition = EmitCondition(conditional.Condition, conditional.Then, conditional.Otherwise, following, scope);
         EnsureAssignable(VelaType.Bool, condition.Type, conditional.Condition.Span);
         _writer.WriteLine($"if ({condition.Code})");
         _writer.WriteLine("{");
@@ -711,7 +711,7 @@ internal sealed partial class CSharpEmitter
             // Emit a real C# `else if` chain: no extra block, scope, or nesting per branch.
             _writer.WriteLine("else");
             WriteLineDirective(elseIf.Source);
-            var chainReturns = EmitIf(elseIf, elseScope, returnType, isTail);
+            var chainReturns = EmitIf(elseIf, elseScope, returnType, isTail, following: []);
             return isTail && thenReturns && chainReturns;
         }
 
@@ -1146,14 +1146,17 @@ internal sealed partial class CSharpEmitter
     private (string Condition, int BodyStart, List<string>? Choices) WriteWhile(HirWhile loop, Scope scope, VelaType returnType)
     {
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
-        var condition = EmitExpression(loop.Condition, scope);
+
+        // Each version of the loop has its own searches, so it has its own scope for the values that they find.
+        var loopScope = new Scope(scope);
+        var condition = EmitCondition(loop.Condition, loop.Body, whenFalse: null, following: [], loopScope);
         EnsureAssignable(VelaType.Bool, condition.Type, loop.Condition.Span);
         var loopStart = _writer.Length;
         _writer.WriteLine($"while ({condition.Code})");
         _writer.WriteLine("{");
         _writer.Indent();
         var bodyStart = _writer.Length;
-        var bodyScope = new Scope(scope);
+        var bodyScope = new Scope(loopScope);
         Assume(loop.Condition, true, bodyScope);
         WriteListsAhead(loop.Body, cursor: null, bodyScope);
         _loopDepth++;

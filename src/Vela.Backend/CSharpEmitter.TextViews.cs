@@ -12,6 +12,7 @@ namespace Vela.Backend;
 internal sealed partial class CSharpEmitter
 {
     private const string TextModule = "vela.core.text";
+    private const string MathModule = "vela.core.math";
 
     // The positions of the names of the variables that can be views.
     private IReadOnlySet<int> _textViews = new HashSet<int>();
@@ -28,6 +29,7 @@ internal sealed partial class CSharpEmitter
     private void FindTextViews(IReadOnlyList<ParameterSyntax> parameters, IReadOnlyList<StatementSyntax> statements, bool isAsync, VelaType result, string? name)
     {
         InspectStatements(statements);
+        InspectNames(_currentObject?.Syntax, parameters, statements);
         _owned = _optimize && !isAsync && !_options.DebugHooks ? OwnedCollections.Of(statements, TextOperation) : OwnedCollections.None;
         _builderEnds = BuilderEnds.Of(statements, !result.IsSameAs(VelaType.Unit), _owned.Builders, result.IsSameAs(VelaType.Text) ? null : name);
         _textViews = _optimize && !isAsync && !_options.DebugHooks && _coreModuleAliases.ContainsValue(TextModule)

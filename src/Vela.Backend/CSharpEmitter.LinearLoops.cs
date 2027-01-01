@@ -122,13 +122,14 @@ internal sealed partial class CSharpEmitter
                 }
 
                 _linearLoop = linear;
-                var condition = EmitExpression(loop.Condition, scope).Code;
+                var loopScope = new Scope(scope);
+                var condition = EmitCondition(loop.Condition, loop.Body, whenFalse: null, following: [], loopScope).Code;
                 foreach (var counter in used)
                 {
                     counter.Symbol.CSharpCode = counter.Alias;
                 }
 
-                var bodyScope = new Scope(scope);
+                var bodyScope = new Scope(loopScope);
                 Assume(loop.Condition, true, bodyScope);
                 WriteLinearLoop(
                     linear,
@@ -233,11 +234,9 @@ internal sealed partial class CSharpEmitter
         _writer.WriteLine("{");
         for (var iteration = 0; iteration < FirstIterations; iteration++)
         {
-            // The condition and the body can declare names, which are other ones each time.
+            // The condition and the body can declare names, which are other ones each time. The body uses those of its condition.
             _writer.WriteLine("{");
             _writer.WriteLine($"if (!({condition})) break;");
-            _writer.WriteLine("}");
-            _writer.WriteLine("{");
             if (cursor is { } declared)
             {
                 _writer.WriteLine(declared.Declaration);

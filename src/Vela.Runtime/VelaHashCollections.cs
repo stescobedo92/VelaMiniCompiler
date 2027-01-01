@@ -157,6 +157,24 @@ public sealed class VelaHashMap<TKey, TValue>
     /// <returns><see langword="true"/> when the key is present; otherwise, <see langword="false"/>.</returns>
     public bool Contains(TKey key) => !Unsafe.IsNullRef(ref Find(key));
 
+    /// <summary>Finds a value for generated code, which only reads it when the key is present.</summary>
+    /// <param name="key">The key to find.</param>
+    /// <param name="value">The value of the key, or the default of its type.</param>
+    /// <returns><see langword="true"/> when the key is present; otherwise, <see langword="false"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryFind(TKey key, out TValue value)
+    {
+        ref var place = ref Find(key);
+        if (Unsafe.IsNullRef(ref place))
+        {
+            value = default!;
+            return false;
+        }
+
+        value = place;
+        return true;
+    }
+
     /// <summary>Removes the value associated with <paramref name="key"/>.</summary>
     /// <param name="key">The key to remove.</param>
     /// <returns><see langword="true"/> when an entry was removed; otherwise, <see langword="false"/>.</returns>
