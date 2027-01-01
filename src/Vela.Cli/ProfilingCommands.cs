@@ -6,9 +6,13 @@ using Vela.Core.Syntax;
 
 internal static partial class VelaCommandLine
 {
+    /// <summary>Returns how to compile a program for its build. The native compiler always makes an Android library small.</summary>
+    internal static VelaCompileOptions CompileOptions(CommandOptions options) =>
+        new() { PrefersSize = options.Optimization == NativeOptimization.Size || options.Target == "android" };
+
     private static VelaCompileOptions PerformanceOptions(CommandOptions options, VelaConsoleRenderer renderer)
     {
-        var settings = VelaCompileOptions.Default;
+        var settings = CompileOptions(options);
         if (options.ProfileInput is { } file)
         {
             settings = settings with { HotFunctions = ReadHotFunctions(file) };

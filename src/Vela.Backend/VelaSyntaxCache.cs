@@ -17,7 +17,8 @@ public sealed class VelaSyntaxCache
 {
     private const int HeaderLength = sizeof(ulong) + 16 + sizeof(int);
     private const int EntryLength = 16 + sizeof(int);
-    private const ulong Magic = 0x3130_4344_414C_4556; // "VELADC01"
+    private const ulong Magic = 0x3230_4344_414C_4556; // "VELADC02"
+    private const char EndOfSummary = '\0';
 
     private Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private Dictionary<UInt128, Body> _previous = [];
@@ -68,7 +69,10 @@ public sealed class VelaSyntaxCache
             return;
         }
 
-        var characters = 0L;
+        // The bodies that come from the stored file already have their summaries in it.
+        var summaries = _current.Where(static item => item.Value.Text is not null)
+            .ToDictionary(static item => item.Key, static item => item.Value.Summary!.Write() + EndOfSummary);
+        var characters = summaries.Values.Sum(static summary => (long)summary.Length);
         foreach (var body in _current.Values)
         {
             characters += body.Text?.Length ?? body.Length;
@@ -87,7 +91,7 @@ public sealed class VelaSyntaxCache
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
             using (var file = File.OpenHandle(temporary, FileMode.CreateNew, FileAccess.Write))
             {
-                RandomAccess.Write(file, Serialize(), 0);
+                RandomAccess.Write(file, Serialize(summaries), 0);
             }
 
             File.Move(temporary, _path, overwrite: true);
@@ -126,11 +130,12 @@ public sealed class VelaSyntaxCache
         _current.EnsureCapacity(_previous.Count);
     }
 
-    internal bool TryReuse(UInt128 key, CodeWriter writer)
+    /// <summary>Writes the code stored for a key and returns the summary that was saved with it, or null if there is none.</summary>
+    internal BodySummary? TryReuse(UInt128 key, CodeWriter writer)
     {
         if (!_previous.TryGetValue(key, out var body))
         {
-            return false;
+            return null;
         }
 
         if (body.Text is { } text)
@@ -142,18 +147,21 @@ public sealed class VelaSyntaxCache
             var bytes = _stored.AsSpan(body.Offset, body.Length);
             var characters = ArrayPool<char>.Shared.Rent(bytes.Length);
             var count = Encoding.UTF8.GetChars(bytes, characters);
-            writer.AppendGenerated(characters.AsSpan(0, count));
+            var end = characters.AsSpan(0, count).IndexOf(EndOfSummary);
+            body = body with { Summary = body.Summary ?? BodySummary.Read(characters.AsSpan(0, end)) };
+            writer.AppendGenerated(characters.AsSpan((end + 1)..count));
             ArrayPool<char>.Shared.Return(characters);
         }
 
         _current[key] = body;
         ReusedFunctions++;
-        return true;
+        return body.Summary;
     }
 
-    internal void Save(UInt128 key, string code)
+    /// <summary>Stores the code of a body and its summary.</summary>
+    internal void Save(UInt128 key, BodySummary summary, string code)
     {
-        _current[key] = new Body(code, 0, 0);
+        _current[key] = new Body(code, 0, 0, summary);
         _hasNewBodies = true;
     }
 
@@ -185,7 +193,7 @@ public sealed class VelaSyntaxCache
                 return;
             }
 
-            bodies[BinaryPrimitives.ReadUInt128LittleEndian(entry)] = new Body(null, (int)offset, length);
+            bodies[BinaryPrimitives.ReadUInt128LittleEndian(entry)] = new Body(null, (int)offset, length, null);
             offset += length;
         }
 
@@ -194,12 +202,19 @@ public sealed class VelaSyntaxCache
         _previous = bodies;
     }
 
-    private byte[] Serialize()
+    private byte[] Serialize(Dictionary<UInt128, string> summaries)
     {
         var length = HeaderLength + _current.Count * EntryLength + sizeof(uint);
-        foreach (var body in _current.Values)
+        foreach (var (key, body) in _current)
         {
-            length += body.Text is { } text ? Encoding.UTF8.GetByteCount(text) : body.Length;
+            if (body.Text is { } text)
+            {
+                length += Encoding.UTF8.GetByteCount(summaries[key]) + Encoding.UTF8.GetByteCount(text);
+            }
+            else
+            {
+                length += body.Length;
+            }
         }
 
         var data = GC.AllocateUninitializedArray<byte>(length);
@@ -213,7 +228,8 @@ public sealed class VelaSyntaxCache
             int size;
             if (body.Text is { } text)
             {
-                size = Encoding.UTF8.GetBytes(text, data.AsSpan(offset));
+                size = Encoding.UTF8.GetBytes(summaries[key], data.AsSpan(offset));
+                size += Encoding.UTF8.GetBytes(text, data.AsSpan(offset + size));
             }
             else
             {
@@ -264,6 +280,9 @@ public sealed class VelaSyntaxCache
 
     private sealed record Entry(string Text, int Start, string? Package, ParseResult Result);
 
-    /// <summary>Generated code: a string from this session, or a range of UTF-8 in the stored file.</summary>
-    private readonly record struct Body(string? Text, int Offset, int Length);
+    /// <summary>
+    /// Generated code: a string from this session, or a range of UTF-8 in the stored file, where the summary and a null character
+    /// come first. The summary is null until that range is read.
+    /// </summary>
+    private readonly record struct Body(string? Text, int Offset, int Length, BodySummary? Summary);
 }

@@ -46,7 +46,7 @@ internal sealed partial class CSharpEmitter
 
         // A function that reaches itself through others finds this zero, and none of them is expanded.
         _expandedNodes[function] = 0;
-        if (_semantic is not null || function.GenericParameters.Count > 0 || !IsShort(function, null) || OnlyResult(function) is not { } result
+        if (_semantic is not null || function.GenericParameters.Count > 0 || KindOf(function, null) != BodyKind.AlwaysExpanded || OnlyResult(function) is not { } result
             || !IsPlainArithmetic(result, call => CallsParameter(call, function)))
         {
             return 0;

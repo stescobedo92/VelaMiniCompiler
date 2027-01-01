@@ -336,6 +336,19 @@ public sealed class CodeSizeTests
         Assert.InRange(GeneratedProgram.MemoryOf(() => AssertSize(source, isError: false)), 1024 * 1024, 200L * 1024 * 1024);
     }
 
+    /// <summary>The calls that a loop could expand have a mark until the whole program is written, which is not in its code.</summary>
+    [Theory]
+    [InlineData("List<Int>", "[", "next(1)", ", ", "]", "values.count", 450)]
+    [InlineData("Int", "apply(fn(at: Int) -> Int { let all = [", "next(at)", ", ", "]; return all.count; })", "values", 350)]
+    public void TheMarksOfTheCallsAreNotPartOfALongDefaultValue(string type, string start, string call, string separator, string end, string result, int uses)
+    {
+        const int calls = 1000;
+        var value = start + string.Join(separator, Enumerable.Repeat(call, calls)) + end;
+        var source = $"fn next(at: Int) -> Int {{ var after = at % 5; after += 1; return after; }} fn apply(action: Fn<(Int), Int>) -> Int {{ var sum = 0; for at in 0..3 {{ sum += action(at); }} return sum; }} fn many(values: {type} = {value}) -> Int {{ return {result}; }} fn main() -> Void {{ {string.Concat(Enumerable.Repeat("print(many()); ", uses))} }}";
+
+        AssertSize(source, isError: false);
+    }
+
     /// <summary>The compiler does not emit the expressions after the error, so it does not know which variables they use.</summary>
     [Fact]
     public void TheErrorOfASizeIsTheLastProblem()

@@ -46,6 +46,19 @@ vela build benchmarks/languages/vela --profile-use calls.txt --optimization-repo
 
 `--profile-generate` guarda el recuento de llamadas. A partir de 1000 llamadas, `--profile-use` amplía el límite de tamaño para sugerir la expansión de funciones aptas que solo devuelven una expresión o un `match`. El runtime toma la decisión final. Vuelve a generar el perfil si cambian los nombres o la carga. Los perfiles de llamadas y los archivos de referencia de `vela bench` admiten hasta 4 MiB.
 
+Un bucle también expande las llamadas a funciones y métodos cortos de varias sentencias, como uno que suma a dos campos. La función puede tener declaraciones, asignaciones, `if`, `return` y llamadas, hasta 60 nodos de sintaxis, que son 11 sentencias como `self.total += value;`. No puede tener `await`, lambdas, `match`, listas ni textos con valores, y solo puede llamar a otra función. Una función sin bucles a la que llama un bucle también expande sus llamadas a funciones de hasta 30 nodos. En los programas medidos, un bucle que sobre todo llama a uno de estos métodos tarda entre un 5 % y un 50 % menos, y uno con más trabajo cambia poco.
+
+Estas llamadas no se expanden:
+
+- En una función que puede llamarse a sí misma, para que su marco de pila siga siendo pequeño.
+- Cuando la función que tiene el bucle pasaría de 1500 nodos. Los bucles más profundos y las funciones más cortas van primero.
+- Cuando la función elige entre dos valores, como hace `if odd { x = x ^ mask; }`, o `match`, `value_or`, y `math.min`, `math.max` y `math.clamp` con números enteros, también en una función a la que llama. No es una elección si uno de los lados escribe en un campo, o lee o escribe un elemento, como hace `text.code_at`. El compilador nativo escribe la elección sin saltos, pero no dentro de un bucle, donde un salto difícil de predecir tarda más que la llamada.
+- Cuando la función que tiene el bucle tiene otro más profundo que no llama a ninguna función de este tipo, o uno igual de profundo que además lee elementos o usa un `BitSet`, `SmallList`, `SortedMap`, `SortedSet`, `PriorityQueue` o `TextBuilder`, o uno igual de profundo que viene después y usa otra colección, como un `List`. El compilador nativo haría peor ese bucle, por ejemplo con comprobaciones que quita en otro caso.
+- Cuando un bucle de la misma función, igual de profundo o más, usa un `Queue`, `Stack`, `Deque` o `RingBuffer`. Cada operación pasaría a ser una llamada.
+- Con `--optimize size`.
+
+Pasa el otro bucle a su propia función para que las llamadas se expandan. Un bucle que llena un `List` antes del que tiene las llamadas puede tardar más, porque menos variables suyas quedan en registros. En el peor caso medido, una función que además crea el objeto con los métodos tardó un 20 % más en total. Si la lista se llena en su propia función, no ocurre.
+
 `--optimization-report` indica los cambios aplicados y su ubicación. Añade `--explain` para ver los descartes o ejecuta `analyze --performance` para consultar ambos sin publicar. `--memory-budget` avisa de reservas individuales de listas y arreglos numéricos o booleanos cuyo tamaño puede calcular el compilador. Multiplica las plazas por el tamaño del elemento antes de compactar y excluye las cabeceras. No limita la memoria del proceso ni suma todas las reservas.
 
 ## Elegir una capacidad {#capacity}
