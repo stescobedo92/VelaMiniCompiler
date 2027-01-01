@@ -44,7 +44,7 @@ vela build benchmarks/languages/vela --profile-use calls.txt --optimization-repo
 
 `--memory` adds inclusive bytes allocated on the current thread. Async calls show `n/a` because they may change threads. `--cpu` measures the whole process during each invocation, including other busy threads. `--flamegraph` writes folded synchronous stacks weighted by exclusive stopwatch ticks. A line such as `main;count_visits 120` assigns 120 ticks to `count_visits` under `main`.
 
-`--profile-generate` records call counts. At 1,000 calls, `--profile-use` raises the size limit for an inlining hint on eligible single-expression functions. The runtime still decides whether to inline. Collect a fresh profile after changing names or workloads. The input limit for call profiles and compiler benchmark files is 4 MiB.
+`--profile-generate` records call counts. At 1,000 calls, `--profile-use` raises the size limit for an inlining hint on eligible functions that only return an expression or a `match`. The runtime still decides whether to inline. Collect a fresh profile after changing names or workloads. The input limit for call profiles and compiler benchmark files is 4 MiB.
 
 `--optimization-report` lists applied changes with source locations. Add `--explain` to see skipped opportunities, or run `analyze --performance` for both without publishing. `--memory-budget` warns about individual numeric or boolean list and array allocations whose size the compiler can establish. It uses element size times slots before packing and excludes object headers. It neither limits the process nor adds up all allocations.
 
@@ -67,6 +67,41 @@ Growing a list can copy its elements. Calling `reserve` for one more element on 
 With optimizations enabled, the compiler can reserve space when a new empty collection is followed by a range loop with 16 to 2,097,152 known iterations and no explicit step. It looks for a single unconditional `list.append(value)`, `map[i] = value` or `set.add(i)` per iteration, where `i` is the loop index. A filter, an early exit or a read of the collection inside the loop prevents this optimization. A list keeps the capacity that normal growth would have reached.
 
 For a `HashMap<Int, Int>`, a loop that updates a key from its previous value and then assigns `map[key] = i` can also use the iteration count as an upper bound. Repeated keys may leave unused space. If you expect many repetitions, pass your own estimate to the constructor. Check `--optimization-report` for `Reserved` and `--explain` for `Capacity unknown`.
+
+## Keep the smaller or the greater number in a loop {#choices}
+
+Shortest paths, tables of best prices and the least number of each column have the same loop: it computes a number and keeps it if it is better than the one that was there. The compiler computes several elements of such a loop at a time:
+
+```vela
+fn lower(best: Array<Int>, before: Array<Int>, cost: Int) -> Void {
+    for i in 0..best.length {
+        let candidate = before[i] + cost;
+        if candidate < best[i] {
+            best[i] = candidate;
+        }
+    }
+}
+```
+
+You write it as always, with `if` and `else` or with `math.min` and `math.max`. An overflow or a wrong index gives the same message, in the same iteration, and leaves the same elements in the array.
+
+| Part | What the loop needs |
+| --- | --- |
+| Header | A `for` over a range, or a `while` whose last statement adds or subtracts 1. The index goes one by one, up or down, for at least 12 iterations. A body that uses many collections or does little with them needs more: one that writes in six arrays needs about 200 |
+| Elements | `Array` or `List` of `Int`, `Long`, `Float` or `Double`, and the same type in the whole body |
+| Indexes | They move one element in each iteration, such as `i`, `i - length` or `row * width + i` |
+| Body | `let`, `var`, `if`, `else` and assignments to elements. For real numbers also `*` and `/`, and for `Double` also `math.sqrt` |
+
+Some loops run as before, one element at a time:
+
+- An iteration needs the result of one of the few before it, as in `row[i] = math.min(row[i], row[i - 1])`. More than 16 iterations before is always far enough, and 8 or 16 usually are. When the distance is a variable, or the two arrays can be the same one, the program looks at it when it runs.
+- The body calls another function, prints or has a `break`, or the condition of the `while` is more than one comparison.
+- An `if` protects more work than what the loop does outside it. All the elements would pay for work that perhaps few of them need, such as `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
+- The body only copies elements, without a comparison or an operation.
+
+A loop that writes in several arrays under a condition usually takes between 30% and 60% of the time that it took when nobody can guess the condition. When the condition repeats every few iterations, the processor guesses it, and the loop can take up to 1.8 times as long. With `--cpu x86-64-v3`, a loop over `Int` or `Double` hardly loses, because one instruction writes the chosen elements.
+
+A loop that compares `Long` numbers needs [`--cpu x86-64-v3`](./targets#native-options), because without it the processor compares only two at a time. Look for `Chose the values` in the output of `--optimization-report`, which also says when a loop needs that option.
 
 ## Mark positions in a Bool array {#bool-arrays}
 

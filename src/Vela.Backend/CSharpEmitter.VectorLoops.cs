@@ -23,6 +23,23 @@ internal sealed partial class CSharpEmitter
     /// <param name="IsComputed">Whether an operation produced the value, so it may not be finite.</param>
     private readonly record struct VectorValue(Func<int, string> Code, bool IsComputed);
 
+    /// <summary>The sizes of the Int variables that a loop declares. An index has the code of the ones that it uses, up to a limit.</summary>
+    /// <param name="outer">The variables of the loop around this one.</param>
+    private sealed class IndexSizes(IndexSizes? outer = null)
+    {
+        private const int MaximumNodes = 40;
+
+        private readonly Dictionary<string, int> _nodes = outer is null ? new(StringComparer.Ordinal) : new(outer._nodes, StringComparer.Ordinal);
+
+        /// <summary>Adds a variable, and returns whether an index can have its code.</summary>
+        public bool TryAdd(string name, ExpressionSyntax value)
+        {
+            var nodes = OperationTree.Walk(value).Sum(node => node is NameExpressionSyntax used ? _nodes.GetValueOrDefault(used.Identifier.Text, 1) : 1);
+            _nodes[name] = nodes;
+            return nodes <= MaximumNodes;
+        }
+    }
+
     private sealed class VectorLoop(string identifier, string variable, Scope first, Scope last, string? count = null, string? position = null)
     {
         private int _names;
@@ -49,11 +66,17 @@ internal sealed partial class CSharpEmitter
         /// <summary>Gets or sets the element that the loop writes.</summary>
         public IndexExpressionSyntax? Written { get; set; }
 
+        /// <summary>Gets or sets the code of the collection that the loop writes, if it is a list.</summary>
+        public string? WrittenList { get; set; }
+
         /// <summary>Gets or sets the index that the first iteration writes.</summary>
         public string? FirstWritten { get; set; }
 
         /// <summary>Gets the variables of type Int that each iteration declares.</summary>
         public List<LetStatementSyntax> Integers { get; } = [];
+
+        /// <summary>Gets the sizes of those variables and of the ones that the loop around this one declares.</summary>
+        public IndexSizes Sizes { get; init; } = new();
 
         /// <summary>Gets how much each Int of an iteration grows in the next one.</summary>
         public Dictionary<string, int> Slopes { get; } = new(StringComparer.Ordinal) { [variable] = 1 };
@@ -170,7 +193,7 @@ internal sealed partial class CSharpEmitter
             }
 
             var isReal = IsReal(first.Type);
-            if (!isReal && (slope is null || ElementIndex(first) is null || ElementIndex(last) is null))
+            if (!isReal && (slope is null || ElementIndex(first) is null || ElementIndex(last) is null || !vector.Sizes.TryAdd(name, let.Initializer)))
             {
                 return false;
             }
@@ -325,7 +348,7 @@ internal sealed partial class CSharpEmitter
 
     private static VectorValue? VectorFunction(string function, VectorValue?[] arguments, VectorLoop vector)
     {
-        const string vectors = "System.Numerics.Vector";
+        const string vectors = "global::System.Numerics.Vector";
         vector.Operations++;
         vector.HasFunctions = true;
         switch (function, arguments)
@@ -380,7 +403,7 @@ internal sealed partial class CSharpEmitter
         }
 
         var repeated = vector.Name("Repeated");
-        vector.References.Add($"var {repeated} = new System.Numerics.Vector<{type}>({name});");
+        vector.References.Add($"var {repeated} = new global::System.Numerics.Vector<{type}>({name});");
         return new VectorValue(lane => lane == SingleElement ? name : repeated, false);
     }
 
@@ -423,6 +446,7 @@ internal sealed partial class CSharpEmitter
         {
             vector.Target = window;
             vector.Written = index;
+            vector.WrittenList = EmitExpression(index.Receiver, vector.First).Type.Name == "List" ? collection : null;
             vector.FirstWritten = first;
         }
         else if (slope == 1 && !vector.IsJoined && KeptElements.IsSame(index.Receiver, vector.Written!.Receiver))
@@ -440,7 +464,7 @@ internal sealed partial class CSharpEmitter
         {
             var value = name + "Value";
             vector.References.Add($"{type} {value} = {window}[0];");
-            vector.References.Add($"var {name} = new System.Numerics.Vector<{type}>({value});");
+            vector.References.Add($"var {name} = new global::System.Numerics.Vector<{type}>({value});");
         }
         else
         {
@@ -476,7 +500,7 @@ internal sealed partial class CSharpEmitter
     {
         var type = CSharpType(vector.Element);
         var vectors = vector.Operations <= MaximumOperationsOfWideBlock ? 4 : 2;
-        var size = $"{vectors.ToString(CultureInfo.InvariantCulture)} * System.Numerics.Vector<{type}>.Count";
+        var size = $"{vectors.ToString(CultureInfo.InvariantCulture)} * global::System.Numerics.Vector<{type}>.Count";
         List<string> lines =
         [
             .. vector.Setup.Select(static line => "    " + line),
@@ -492,7 +516,7 @@ internal sealed partial class CSharpEmitter
         if (vector.Tests.Count > 0)
         {
             var tests = vector.Tests.SelectMany(test => lanes.Select(lane => $"VelaLoops.Test({test(lane)})"));
-            lines.Add($"            if (({string.Join(" | ", tests)}) != System.Numerics.Vector<{type}>.Zero)");
+            lines.Add($"            if (({string.Join(" | ", tests)}) != global::System.Numerics.Vector<{type}>.Zero)");
             lines.Add("            {");
             lines.Add("                break;");
             lines.Add("            }");
@@ -520,6 +544,11 @@ internal sealed partial class CSharpEmitter
             lines.Add("            " + vector.Body[^1](SingleElement));
             lines.Add("        }");
             lines.Add(string.Empty);
+        }
+
+        if (vector.WrittenList is not null)
+        {
+            lines.AddRange([$"        if ({vector.Position} > 0)", "        {", $"            VelaLoops.NoteChange({vector.WrittenList});", "        }", string.Empty]);
         }
 
         lines.Add($"        {start} += {(isLongCursor ? string.Empty : "(int)")}{vector.Position};");

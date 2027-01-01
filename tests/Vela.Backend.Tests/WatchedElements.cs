@@ -57,9 +57,10 @@ internal static partial class WatchedElements
         """;
 
     /// <summary>Runs an optimized program that tests its elements, and returns how many fast loops it has started.</summary>
-    public static (string Output, int FastLoops) Run(string source)
+    /// <param name="change">Changes the generated code before the tests go into it.</param>
+    public static (string Output, int FastLoops) Run(string source, Func<string, string>? change = null)
     {
-        var output = GeneratedProgram.Prepare(source, optimize: true, Change)();
+        var output = GeneratedProgram.Prepare(source, optimize: true, generated => Change(change is null ? generated : change(generated)))();
         var parts = output.Split(FastLoop);
         return (string.Concat(parts), parts.Length - 1);
     }

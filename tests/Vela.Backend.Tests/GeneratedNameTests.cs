@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Vela.Core.Source;
@@ -35,6 +36,195 @@ public sealed class GeneratedNameTests
             """);
         Assert.Equal(["7", "1x", "2y", "7", "11", "9", "2"], lines);
     }
+
+    /// <summary>A variable does not hide a function: a call finds the function.</summary>
+    [Theory]
+    [InlineData("for twice in [4, 2] { print(twice); print(twice(3)); }", "4 6 2 6")]
+    [InlineData("for twice in 0..2 { print(twice(twice)); }", "0 2")]
+    [InlineData("for (twice, other) in [(1, 2), (3, 4)] { print(twice + other); print(twice(3)); }", "3 6 7 6")]
+    [InlineData("print(use(5)); print(use());", "11 9")]
+    [InlineData("print(Room(2).add(5));", "13")]
+    [InlineData("let work = fn(twice: Int) -> Int { return twice(3) + twice; }; print(work(1));", "7")]
+    [InlineData("try { print([1][3]); } catch VelaRuntimeException twice { print(twice.message == \"\"); print(twice(3)); }", "False 6")]
+    [InlineData("match Shape.Square(4) { case Square(twice) { print(twice(3) + twice); } case Empty { } }", "10")]
+    [InlineData("print(match Shape.Square(4) { case Square(twice) => twice(twice), case Empty => 0 });", "8")]
+    [InlineData("let twice = 4; print(twice(3) + twice);", "10")]
+    [InlineData("let (twice, other) = (4, 1); print(twice(3) + twice + other);", "11")]
+    [InlineData("for lock in 0..2 { print(lock(lock)); }", "1 2")]
+    [InlineData("print(down(4));", "4")]
+    [InlineData("for Task in 1..3 { print(Task(Task)); }", "5 10")]
+    [InlineData("for item in [1, 2] { let twice = item + 1; print(twice(twice)); }", "4 6")]
+    public void AVariableCanHaveTheNameOfAFunction(string statements, string expected) =>
+        Assert.Equal(expected, Lines("""
+            enum Shape { Square(size: Int), Empty }
+            class Room(base: Int) { fn add(twice: Int) -> Int { return twice(3) + twice + base; } }
+            fn twice(x: Int) -> Int { var sum = 0; for i in 0..2 { sum += x; } return sum; }
+            fn lock(x: Int) -> Int { var sum = 1; for i in 0..x { sum += i + 1; } return sum; }
+            fn Task(x: Int) -> Int { var sum = 0; for i in 0..5 { sum += x; } return sum; }
+            fn down(down: Int) -> Int { if down <= 0 { return 0; } return down(down - 1) + 1; }
+            fn use(twice: Int = 2, other: Int = twice + 1) -> Int { return if twice == 2 { twice(3) + other } else { twice(3) + twice }; }
+
+            """ + "fn main() -> Void { " + statements + " }"));
+
+    /// <summary>A default value is written at the call, where a variable can have the name of the function that it uses.</summary>
+    [Theory]
+    [InlineData("print(run(fn(x: Int) -> Int { return 100; }));", "106")]
+    [InlineData("for twice in 1..3 { print(apply(twice)); }", "2 4")]
+    [InlineData("for twice in 1..3 { print(add(twice)); }", "11 12")]
+    [InlineData("for twice in 1..3 { let f: Fn<(Int), Int> = Tool().get(); print(f(twice)); }", "2 4")]
+    public void AVariableDoesNotHideTheFunctionOfADefaultValue(string statements, string expected) =>
+        Assert.Equal(expected, Lines("""
+            fn twice(x: Int) -> Int { var sum = 0; for i in 0..2 { sum += x; } return sum; }
+            fn apply(x: Int, f: Fn<(Int), Int> = twice) -> Int { return f(x); }
+            fn add(x: Int, y: Int = twice(5)) -> Int { return x + y; }
+            fn run(twice: Fn<(Int), Int>) -> Int { return apply(3) + twice(0); }
+            class Tool() { fn get() -> Fn<(Int), Int> { return twice; } }
+
+            """ + "fn main() -> Void { " + statements + " }"));
+
+    [Theory]
+    [InlineData("System")]
+    [InlineData("Clone")]
+    [InlineData("Task")]
+    [InlineData("__velaCallArg0")]
+    public void AnArgumentCanNameAFieldOrAParameterWithAnyName(string name)
+    {
+        // A record cannot have a field called Clone.
+        var field = name == "Clone" ? "Copy" : name;
+        Assert.Equal("1 2 1 2 1 2 1 2 1 2", Lines($$"""
+            record R { {{field}}: Int; n: Int; }
+            struct S { {{name}}: Int; n: Int; }
+            enum E { None, Some({{name}}: Int, n: Int) }
+            class C({{name}}: Int, n: Int) { fn show() -> Void { print({{name}}); print(n); } }
+            fn show({{name}}: Int, n: Int) -> Void { print({{name}}); print(n); }
+            fn main() -> Void {
+                let r = R(n: 2, {{field}}: 1); print(r.{{field}}); print(r.n);
+                let s = S(n: 2, {{name}}: 1); print(s.{{name}}); print(s.n);
+                match E.Some(n: 2, {{name}}: 1) { case Some(a, b) { print(a); print(b); } case None { } }
+                C(n: 2, {{name}}: 1).show();
+                show(n: 2, {{name}}: 1);
+            }
+            """));
+    }
+
+    /// <summary>These types have another name in C#, which a program does not show.</summary>
+    [Fact]
+    public void ATypeShowsItsOwnName() => Assert.Equal(
+        "Vela.Generated.Clone|Vela.Generated.Plain|Vela.Generated.Task`1[System.Int32]|<Vela.Generated.System>|Cannot unbox value of type 'Clone' as 'Int32'.|Cannot unbox value of type 'Int32' as 'System'.",
+        string.Join('|', GeneratedProgram.RunBothWays("""
+            class Clone(x: Int) { }
+            class Plain(x: Int) { }
+            class Task<T>(x: T) { }
+            struct System { x: Int; }
+            fn main() -> Void {
+                print(Clone(1));
+                print(Plain(1));
+                print(Task(1));
+                print($"<{System(1)}>");
+                let object: Any = Clone(1);
+                try { print(unbox<Int>(object)); } catch VelaRuntimeException error { print(error.message); }
+                let number: Any = 1;
+                try { print(unbox<System>(number).x); } catch VelaRuntimeException error { print(error.message); }
+            }
+            """).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(static line => line.Split(" (program.vela")[0])));
+
+    /// <summary>The library exports the function of the program, not a member of every type with the same name.</summary>
+    [Theory]
+    [InlineData("", "Equals")]
+    [InlineData("", "ReferenceEquals")]
+    [InlineData("", "System")]
+    [InlineData("", "Task")]
+    [InlineData("", "add")]
+    [InlineData("module sample;", "add")]
+    [InlineData("", "add", "Program")]
+    public void ALibraryExportsTheFunctionWithTheName(string module, string name, string parameter = "a")
+    {
+        var exports = GeneratedProgram.Exports($"{module} public ffi fn {name}({parameter}: Int, b: Int) -> Int {{ return {parameter} * 10 + b; }}", "sample");
+        Assert.Equal(12, Marshal.GetDelegateForFunctionPointer<Export>(exports[$"vela_sample_{name}"])(1, 2));
+    }
+
+    [Fact]
+    public void AnExportCanHaveAParameterCalledResult() => _ = Assert.Contains("vela_sample_join", GeneratedProgram.Exports(
+        "public ffi fn join(result: Text, VelaAbiCodec: Array<Int>, VelaAbiStatus: Int) -> Text { return $\"{result}{VelaAbiCodec[0]}{VelaAbiStatus}\"; }", "sample"));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate int Export(int a, int b);
+
+    /// <summary>Every type of C# has members with some of these names, and a record has others.</summary>
+    [Theory]
+    [InlineData("System")]
+    [InlineData("Equals")]
+    [InlineData("ReferenceEquals")]
+    [InlineData("GetHashCode")]
+    [InlineData("GetType")]
+    [InlineData("ToString")]
+    [InlineData("Finalize")]
+    [InlineData("MemberwiseClone")]
+    [InlineData("Deconstruct")]
+    [InlineData("PrintMembers")]
+    [InlineData("EqualityContract")]
+    [InlineData("Clone")]
+    [InlineData("__VelaCase")]
+    [InlineData("__velaRangeEnd0")]
+    public void ADeclarationCanHaveTheNameOfAMemberOfEveryType(string name)
+    {
+        Assert.Equal($"{name} {{ x = 3 }} True {name} {{ x = 4 }}", Lines(
+            $"record {name} {{ x: Int; }} fn main() -> Void {{ let a = {name}(3); print(a); print(a == {name}(3)); print(a with {{ x: 4 }}); }}"));
+        Assert.Equal("5", Lines($"struct {name} {{ var x: Int; }} fn main() -> Void {{ var a = {name}(3); a.x += 2; print(a.x); }}"));
+        Assert.Equal("4", Lines($"class {name}(x: Int) {{ fn next() -> Int {{ return x + 1; }} }} fn main() -> Void {{ print({name}(3).next()); }}"));
+        Assert.Equal("3", Lines($"interface {name} {{ fn x() -> Int; }} class A() implements {name} {{ fn x() -> Int {{ return 3; }} }} fn main() -> Void {{ let a: {name} = A(); print(a.x()); }}"));
+        Assert.Equal("Full(x: 3) 3", Lines($"enum {name} {{ Empty, Full(x: Int) }} fn main() -> Void {{ let a = {name}.Full(3); print(a); print(match a {{ case Full(x) => x, case Empty => 0 }}); }}"));
+        Assert.Equal("7", Lines($"fn {name}(a: Any, b: Any) -> Int {{ return 7; }} fn main() -> Void {{ print({name}(1, 2)); }}"));
+        Assert.Equal("7", Lines($"fn {name}() -> Int {{ return 7; }} fn main() -> Void {{ print({name}()); }}"));
+        Assert.Equal("1 3 5", Lines($"fn main() -> Void {{ let list = [1, 3, 5]; for i in 0..list.count {{ let {name} = list[i]; print({name}); }} }}"));
+    }
+
+    [Fact]
+    public void AMemberAndATypeParameterCanHaveTheNameSystem() => Assert.Equal("4 6 [6, 12, 20, 30] System System(x: 4) R { System = 1 }", Lines("""
+        fn same<System>(value: System) -> System { return value; }
+        enum Theme { Light, Dark, System }
+        enum Source { None, System(x: Int) }
+        record R { System: Int; }
+        class Table() {
+            fn System(value: Int) -> Int { return value / 2 + 1; }
+            fn both(value: Int) -> Int { return self.System(value) * 2; }
+            fn rows(a: Array<Double>, b: Array<Double>) -> Void {
+                for turn in 0..2 { for i in 0..a.length { b[i] = a[i] * a[i] + a[i] * 1.0; } }
+                for i in 0..a.length { a[i] = b[i]; }
+            }
+        }
+        fn main() -> Void {
+            let table = Table();
+            print(same(4));
+            print(table.both(4));
+            let a = Array<Double>(4);
+            for i in 0..4 { a[i] = Double(i + 2); }
+            table.rows(a, Array<Double>(4));
+            print($"[{a[0]}, {a[1]}, {a[2]}, {a[3]}]");
+            print(Theme.System);
+            print(Source.System(4));
+            print(R(1));
+        }
+        """));
+
+    [Theory]
+    [InlineData("Equals")]
+    [InlineData("ReferenceEquals")]
+    public void AMethodCannotReplaceTheOneThatComparesTwoValues(string name)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText($"class A() {{ fn {name}(a: Any, b: Any) -> Bool {{ return true; }} }} fn main() -> Void {{ }}", "members.vela"));
+        var diagnostic = Assert.Single(compilation.Diagnostics);
+        Assert.Equal(("VEL3000", $"'{name}' cannot be a method of 'A' that receives two values of type 'Any'."), (diagnostic.Code, diagnostic.Message));
+        Assert.Equal("True", Lines($"class A() {{ fn {name}(a: Int, b: Any) -> Bool {{ return true; }} }} fn main() -> Void {{ print(A().{name}(1, 2)); }}"));
+    }
+
+    [Fact]
+    public void AFunctionCanHaveTheNameScript() => Assert.Equal("32", Lines("""
+        fn script(items: List<Int>) -> Int { return items.map(fn(x: Int) -> Int { return x + 1; }).sum(); }
+        var items = [1, 2, 3];
+        items.append(4);
+        print(items.map(fn(x: Int) -> Int { return x + 2; }).sum() + script(items));
+        """));
 
     /// <summary>The compiler writes copies of a small recursive function, with another name in each one.</summary>
     [Fact]
@@ -130,6 +320,9 @@ public sealed class GeneratedNameTests
             """);
         Assert.Equal(["3", "True", "False"], lines);
     }
+
+    private static string Lines(string program) =>
+        string.Join(' ', GeneratedProgram.RunBothWays(program).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
 
     [Theory]
     [InlineData("folder/a b.vela", "folder/a b.vela")]

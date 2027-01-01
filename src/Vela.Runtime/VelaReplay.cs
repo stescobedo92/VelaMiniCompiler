@@ -27,6 +27,47 @@ public static class VelaElements
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T Put<T>(T value, ref T place) => place = value;
 
+    /// <summary>Changes an element of a list and returns its new value, for an assignment inside another expression.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Put<T>(VelaVector<T> list, int index, T value, string location)
+    {
+        list.Set(index, value, location);
+        return value;
+    }
+
+    /// <summary>Changes an element of an array and returns its new value.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Put<T>(VelaArray<T> array, int index, T value, string location)
+    {
+        array.Set(index, value, location);
+        return value;
+    }
+
+    /// <summary>Changes an element of an array whose elements are in a variable, and returns its new value.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T Put<T>(T[] items, int index, T value, string location)
+        where T : struct
+    {
+        Set(items, index, value, location);
+        return value;
+    }
+
+    /// <summary>Changes an element of an array that only its function uses, and returns its new value.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Put(VelaLocalInts items, int index, int value, string location)
+    {
+        items.Set(index, value, location);
+        return value;
+    }
+
+    /// <summary>Changes a packed flag and returns its new value.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool Put(VelaPackedFlags flags, int index, bool value, string location)
+    {
+        flags.Set(index, value, location);
+        return value;
+    }
+
     /// <summary>Gets an element of an array whose elements are in a variable.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T Get<T>(T[] items, int index, string location)

@@ -4,11 +4,12 @@ using Vela.Core.Syntax;
 namespace Vela.Backend.Optimization;
 
 /// <summary>
-/// Finds the lists and arrays that only the variable that has them can reach. The program never sees whether they are
-/// objects of their own, so generated code can keep them in another way:
+/// Finds the lists, arrays and text builders that only the variable that has them can reach. The program never sees whether
+/// they are objects of their own, so generated code can keep them in another way:
 /// <list type="bullet">
 /// <item>The lists inside a list of lists do not need an object each: the outer list has their count and their elements.</item>
 /// <item>A list or an array that each iteration of a loop creates again can be the one of the iteration before, empty.</item>
+/// <item>A text builder can be one that the thread has already used, empty.</item>
 /// </list>
 /// </summary>
 /// <remarks>
@@ -18,12 +19,11 @@ internal sealed class OwnedCollections
 {
     private readonly List<Dictionary<string, Variable?>> _scopes = [[]];
     private readonly List<Variable> _variables = [];
+    private readonly Func<CallExpressionSyntax, string?> _operation;
     private int _loops;
     private int _functions;
 
-    private OwnedCollections()
-    {
-    }
+    private OwnedCollections(Func<CallExpressionSyntax, string?> operation) => _operation = operation;
 
     /// <summary>Gets the positions of the names of the variables whose list keeps its inner lists itself.</summary>
     internal IReadOnlySet<int> Tables { get; private set; } = new HashSet<int>();
@@ -34,12 +34,17 @@ internal sealed class OwnedCollections
     /// <summary>Gets the positions of the names of the variables of a loop whose collection can serve for all its iterations.</summary>
     internal IReadOnlySet<int> Reused { get; private set; } = new HashSet<int>();
 
-    internal static OwnedCollections None { get; } = new();
+    /// <summary>Gets the positions where the program uses each text builder, in order, by the position of the name of its variable.</summary>
+    internal IReadOnlyDictionary<int, int[]> Builders { get; private set; } = new Dictionary<int, int[]>();
+
+    internal static OwnedCollections None { get; } = new(static _ => null);
 
     /// <summary>Returns what is known about the variables of a function, which is not asynchronous.</summary>
-    internal static OwnedCollections Of(IReadOnlyList<StatementSyntax> statements)
+    /// <param name="statements">The statements of the function.</param>
+    /// <param name="operation">Gives the name of the operation of the text module that an expression calls, or null.</param>
+    internal static OwnedCollections Of(IReadOnlyList<StatementSyntax> statements, Func<CallExpressionSyntax, string?> operation)
     {
-        var found = new OwnedCollections();
+        var found = new OwnedCollections(operation);
         foreach (var statement in statements)
         {
             found.Visit(statement);
@@ -47,7 +52,9 @@ internal sealed class OwnedCollections
 
         found.Tables = found.Positions(static variable => variable.IsTable);
         found.Rows = found.Positions(static variable => variable.Table is { IsTable: true });
-        found.Reused = found.Positions(static variable => variable is { Table: null, IsShared: false, Loops: > 0, Function: 0 });
+        found.Reused = found.Positions(static variable => variable is { Table: null, IsShared: false, Loops: > 0, Function: 0, Uses: null });
+        found.Builders = found._variables.Where(static variable => variable is { IsShared: false, Uses: not null })
+            .ToDictionary(static variable => variable.Position, static variable => variable.Uses!.Order().ToArray());
         return found;
     }
 
@@ -66,6 +73,7 @@ internal sealed class OwnedCollections
                         variable.Share();
                     }
 
+                    _ = variable?.Uses?.Add(Inner(expression).Span.Start);
                     return variable;
                 }
             }
@@ -222,6 +230,10 @@ internal sealed class OwnedCollections
             VisitChildren(construction);
             Declare(name, new Variable(position, _loops, _functions, null) { MayBeTable = construction.TypeArguments is [NamedTypeSyntax { Identifier.Text: "List" or "Vector", QuestionToken: null }] });
         }
+        else if (Inner(initializer) is CallExpressionSyntax call && _operation(call) == "builder")
+        {
+            Declare(name, new Variable(position, _loops, _functions, null) { Uses = [] });
+        }
         else if (Inner(initializer) is IndexExpressionSyntax && FindRow(initializer, out var index) is { } table)
         {
             Visit(index);
@@ -316,7 +328,7 @@ internal sealed class OwnedCollections
             return;
         }
 
-        if (!KeepsItsCollection(name))
+        if (collection.Uses is null ? !KeepsItsCollection(name) : !OnlyAddsText(name))
         {
             collection.Share();
         }
@@ -348,6 +360,12 @@ internal sealed class OwnedCollections
         or "copy" or "sort" or "sort_by" or "sort_with" or "binary_search" or "sum" or "map" or "filter" or "any" or "all" or "slice" or "first" or "last"
         or "reverse" or "contains" or "index_of" or "fill";
 
+    /// <summary>
+    /// Whether a method of a text builder adds to it or gives its text. A program that empties a text builder uses it again
+    /// itself, and the characters that it had before would stay in its memory.
+    /// </summary>
+    private static bool OnlyAddsText(string method) => method is "append" or "append_int" or "append_char" or "append_line" or "to_text";
+
     /// <summary>Whether an expression creates a list, which nothing else has yet.</summary>
     private static bool IsNew(ExpressionSyntax expression) => Construction(expression) is not null || Inner(expression) is ListExpressionSyntax;
 
@@ -377,6 +395,9 @@ internal sealed class OwnedCollections
 
         /// <summary>Gets whether the variable has a list of lists.</summary>
         public bool MayBeTable { get; init; }
+
+        /// <summary>Gets the positions where the program uses a text builder, or null when the variable has another collection.</summary>
+        public HashSet<int>? Uses { get; init; }
 
         /// <summary>Gets or sets how many uses of an inner list are not over.</summary>
         public int Open { get; set; }

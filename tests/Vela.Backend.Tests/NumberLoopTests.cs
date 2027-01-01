@@ -109,6 +109,11 @@ public sealed class NumberLoopTests
     [InlineData("let x = a[i * w + k] * 1.0e10;", "c[i * w + j] += b[k * w + j] / x", true)]
     [InlineData("let x = 1.0 / (a[i * w + k] * 1.0e10);", "c[i * w + j] += b[k * w + j] * x", true)]
     [InlineData("let x = a[i * w + k] * 1.0e10; let _r = k + 2147483640;", "c[i * w + j] += b[k * w + j]", true)]
+    [InlineData("let x = a[i * w + k];", "let at = k * w + j; c[i * w + j] += x * b[at]", true)]
+    [InlineData("let row = k * w;", "let at = row + j; let to = i * w + j; c[to] -= b[at] * 0.5", true)]
+    [InlineData("let far = k + 2147483617;", "let _at = far + j; c[i * w + j] += b[k * w + j]", true)]
+    [InlineData("", "c[i * w + j] += 2.0", true)]
+    [InlineData("let _r = k + 1;", "c[i * w + j] -= y", true)]
     [InlineData("let x = 0.1 * Double(k);", "c[i * w + j] += x * pick(b, k * w + j)", false)]
     [InlineData("let x = pick(c, i * w + k);", "c[i * w + j] += x * b[k * w + j]", false)]
     [InlineData("let x = pick(a, k);", "c[i * w + j] += x * b[k * w + j]", false)]
@@ -323,6 +328,42 @@ public sealed class NumberLoopTests
     }
 
     [Theory]
+    [InlineData("return x * 0.5;", true)]
+    [InlineData("return twice(x) * 0.25;", true)]
+    [InlineData("let y = x * 0.5; return y;", false)]
+    [InlineData("if k <= 0 { return x; } var y = x; for i in 0..k { y = y * 0.5; } return y;", false)]
+    [InlineData("return if k <= 0 { x } else { half(k - 1, x * 0.5) };", false)]
+    [InlineData("return if k <= 0 { x } else { other(k - 1, x * 0.5) };", false)]
+    [InlineData("return x * 0.5 + 0.0 * other(k - 1, x);", false)]
+    public void RepeatedOperationsCanCallAnyFunction(string body, bool expected)
+    {
+        var source = $$"""
+            fn twice(x: Double) -> Double { return x * 2.0; }
+            fn other(k: Int, x: Double) -> Double { return if k <= 0 { x } else { half(k - 1, x * 0.25) }; }
+            fn half(k: Int, x: Double) -> Double { {{body}} }
+            fn largest(limit: Int) -> Int { if limit > 20 { return 20; } return limit; }
+            fn changed(n: Int, limit: Int) -> Double {
+                var total = 0.0;
+                for x in 0..n { var a = Double(x); var i = 0; while i < limit && a < 1.0e6 { a = half(2, a) + 1.5; i += 1; } total += a; }
+                return total;
+            }
+            fn tested(n: Int, limit: Int) -> Double {
+                var total = 0.0;
+                for x in 0..n { var a = Double(x); var i = 0; while i < limit && half(1, a) < 1.0e6 { a = a * 1.5 + 1.0; i += 1; } total += a; }
+                return total;
+            }
+            fn limited(n: Int, limit: Int) -> Double {
+                var total = 0.0;
+                for x in 0..n { var a = Double(x); var i = 0; while i < largest(limit) && a < 1.0e6 { a = a * 1.5 + 1.0; i += 1; } total += a; }
+                return total;
+            }
+            fn main() -> Void { for limit in [0, 3, 40] { for n in [1, 8, 9, 40] { print(changed(n, limit)); print(tested(n, limit)); print(limited(n, limit)); } } }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(expected, GeneratedProgram.Generate(source, optimize: true).Contains("Lane = 0;", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("0", true)]
     [InlineData("limit", true)]
     [InlineData("x", false)]
@@ -367,6 +408,99 @@ public sealed class NumberLoopTests
         var start = Stopwatch.GetTimestamp();
         Assert.Contains("(program.vela:6:33)", program(), StringComparison.Ordinal);
         Assert.InRange(Stopwatch.GetElapsedTime(start), TimeSpan.Zero, TimeSpan.FromSeconds(1));
+    }
+
+    // With the scale of 1.0e307 the loop fails after some iterations, and with 1.0e308 in the first one, before it changes anything.
+    [Theory]
+    [InlineData("for i in 0..n { b[i] = a[i] * k; }", "VelaLoops.Window(")]
+    [InlineData("for i in 0..n { b[i] = a[i]; }", "VelaLoops.Window(")]
+    [InlineData("for i in 0..n { b[i] -= math.max(a[i], 1.0) * k; }", "VelaLoops.Window(")]
+    [InlineData("var i = 0; while i < n { b[i] += a[i] * k; i += 1; }", "while")]
+    [InlineData("for i in 0..n { rows[0][i] = a[i] * k; }", "VelaLoops.Window(")]
+    [InlineData("for r in 0..9 { for i in 0..n { b[i] += a[r + i] * k; } }", "VelaLoops.CanJoin")]
+    [InlineData("for r in 0..9 { let x = a[r] * k; for i in 0..n { rows[0][i] -= x + a[i]; } }", "VelaLoops.CanJoin")]
+    public void AListNoticesTheLoopsThatChangeIt(string loop, string vectors)
+    {
+        var source = $$"""
+            include vela.core.math as math;
+            fn work(a: List<Double>, b: List<Double>, rows: List<List<Double>>, n: Int, k: Double) -> Void { {{loop}} }
+            fn main() -> Void {
+                for n in [0, 1, 7, 64, 86] {
+                    for k in [0.0, 2.0, 1.0e307, 1.0e308] {
+                        for list in 0..2 {
+                            let a = List<Double>();
+                            let b = List<Double>();
+                            for i in 0..96 { a.append(Double(i + 1)); b.append(1.0); }
+                            if k == 1.0e308 { a[0] = 1.0e10; }
+                            let rows = [b];
+                            var steps = 0;
+                            try {
+                                for _x in if list == 0 { a } else { b } {
+                                    steps += 1;
+                                    try { work(a, b, rows, n, k); } catch VelaRuntimeException error { print(error.message); }
+                                    if steps == 3 { break; }
+                                }
+                            } catch VelaRuntimeException error { print(error.message); }
+                            print((n, k, list, steps, b[0], b[63], b[95]));
+                        }
+                    }
+                }
+            }
+            """;
+        Assert.Contains(vectors, GeneratedProgram.Generate(source, optimize: true), StringComparison.Ordinal);
+        var output = GeneratedProgram.RunBothWays(source);
+        Assert.Contains("The list changed while a loop was reading it.", output, StringComparison.Ordinal);
+        Assert.Equal(loop.Contains('k', StringComparison.Ordinal), output.Contains("Arithmetic overflow", StringComparison.Ordinal));
+    }
+
+    // An index has the code of the variables that it uses, up to a limit. After it, the loop finds its elements in another way.
+    [Theory]
+    [InlineData("for i in 0..100 { @i b[$] = a[$] * 2.0; }", "VelaLoops.Window(")]
+    [InlineData("for i in 0..100 { @i s += 1.0 / (a[$] + 1.0); }", "VelaLoops.Window(")]
+    [InlineData("for r in 0..9 { @r for i in 0..100 { b[i] += a[$] * a[i]; } }", "VelaLoops.CanJoin")]
+    [InlineData("for r in 0..9 { let x = a[r]; for i in 0..100 { @i b[i] += x * a[$]; } }", "VelaLoops.CanJoin")]
+    [InlineData("for r in 0..9 { @r for i in 0..100 { let c = $ + i; let d = c + 1; b[i] += a[d - 1] * 2.0; } }", "VelaLoops.CanJoin")]
+    [InlineData("for i in 0..100 { @i if a[$] > b[$] { b[$] = a[$]; } }", "VelaChoices.")]
+    public void TheCodeOfALoopHasALimitForTheVariablesOfItsIndexes(string loop, string vectors)
+    {
+        string Create(int lines)
+        {
+            string Declare(string name) => $"let k0 = {name}; " + string.Concat(Enumerable.Range(1, lines).Select(static line => $"let k{line} = k{line - 1} + k{line - 1} - k{line - 1}; "));
+            var statements = loop.Replace("@i", Declare("i"), StringComparison.Ordinal).Replace("@r", Declare("r"), StringComparison.Ordinal).Replace("$", $"k{lines}", StringComparison.Ordinal);
+            return $$"""
+                fn work(a: Array<Double>, b: Array<Double>) -> Void { var s = 0.0; {{statements}} print(s); }
+                fn main() -> Void {
+                    let a = Array<Double>(130);
+                    let b = Array<Double>(130);
+                    for i in 0..130 { a[i] = Double(i * 37 % 11); b[i] = 5.0; }
+                    work(a, b);
+                    for x in b { print(x); }
+                }
+                """;
+        }
+
+        var few = GeneratedProgram.Generate(Create(2), optimize: true);
+        Assert.Contains(vectors, few, StringComparison.Ordinal);
+        Assert.InRange(GeneratedProgram.Generate(Create(8), optimize: true).Length, 1, few.Length * 3 / 2);
+        Assert.Equal(GeneratedProgram.RunBothWays(Create(2)), GeneratedProgram.RunBothWays(Create(8)));
+    }
+
+    [Theory]
+    [InlineData("q + i", true)]
+    [InlineData("q + q - q + i", false)]
+    public void TheLimitOfAnIndexCountsTheVariablesOfTheLoopAround(string index, bool expected)
+    {
+        var source = $$"""
+            fn main() -> Void {
+                let a = Array<Double>(130);
+                let b = Array<Double>(130);
+                for i in 0..130 { a[i] = Double(i); }
+                for r in 0..9 { let p = r + r - r; let q = p + p - p; for i in 0..100 { let c = {{index}}; b[i] += a[c] * 2.0; } }
+                for x in b { print(x); }
+            }
+            """;
+        _ = GeneratedProgram.RunBothWays(source);
+        Assert.Equal(expected, GeneratedProgram.Generate(source, optimize: true).Contains("VelaLoops.CanJoin", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -600,17 +734,19 @@ public sealed class NumberLoopTests
         Assert.Contains(".TryFill(", generated, StringComparison.Ordinal);
     }
 
-    // A loop that uses what the iteration before wrote can never use vectors, so it should not look for them in each row.
+    // A loop that uses what the iteration before wrote can never use vectors, so it should not look for them in each row. One that
+    // uses what a later iteration writes can read a whole block before it writes it.
     [Theory]
     [InlineData("", "y * w + x", "y * w + x - 1", false)]
     [InlineData("", "y * (w + 1) + x", "y * (w + 1) + x - 1", false)]
-    [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 3", false)]
+    [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 3", true)]
     [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x", true)]
     [InlineData("", "(y + z) * (w + 1) + x", "(y + z) * (w + 1) + x + 4", true)]
     [InlineData("", "(y + z) * (w + 1) + x", "(y + z - 1) * (w + 1) + x", true)]
     [InlineData("let here = y * (w + 1) + x; let left = here - 1;", "here", "left", false)]
     [InlineData("let left = y * (w + 1) + x - 1;", "y * (w + 1) + x", "left", false)]
-    [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "next - 1", "left + 2", false)]
+    [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "next - 1", "left + 2", true)]
+    [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "left + 2", "next - 1", false)]
     [InlineData("let row = y * w; let left = row + x - 1; let next = left + 2;", "next - 1", "left + 1", true)]
     [InlineData("let here = y * w + x; let up = here - w;", "here", "up", true)]
     [InlineData("let here = y * (w + 1) + x; let far = here + 4;", "here", "far", true)]

@@ -437,7 +437,7 @@ internal sealed partial class CSharpEmitter
         }
         else
         {
-            _writer.WriteLine($"{assignment.Code};");
+            _writer.WriteLine($"{assignment.Statement};");
             _writer.WriteLine($"{counter.Name} = {counter.Alias};");
         }
 

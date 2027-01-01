@@ -21,7 +21,7 @@ internal sealed partial class CSharpEmitter
     private const string SelfCopy = "__velaSelf";
 
     private readonly Dictionary<string, RecordLayout?> _recordLayouts = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _recursiveRecords = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _endlessRecords = new(StringComparer.Ordinal);
 
     // The statements of the function that is being written, and the names that its function values use.
     private IReadOnlyList<StatementSyntax>? _statements;
@@ -37,8 +37,6 @@ internal sealed partial class CSharpEmitter
     {
         if (_recordLayouts.TryGetValue(key, out var known))
         {
-            // The record of a function that is still running has itself inside, which only an object can have.
-            _ = known is null && _recursiveRecords.Add(key);
             return known;
         }
 
@@ -48,20 +46,31 @@ internal sealed partial class CSharpEmitter
             return _recordLayouts[key] = null;
         }
 
+        // Only an object can have itself inside. A record that is found again before its fields end does, and so does each one
+        // that reaches it, so the result does not depend on which record comes first.
         _recordLayouts[key] = null;
-        _ = _recursiveRecords.Remove(key);
-        var layout = new RecordLayout(0, 0, 0);
+        _ = _endlessRecords.Add(key);
+        var isEndless = false;
+        RecordLayout? layout = new(0, 0, 0);
         foreach (var field in record.Parameters)
         {
-            if (LayoutOf(ResolveType(field.Type, [], field.Type.Span)) is not { } part)
+            var type = ResolveType(field.Type, [], field.Type.Span);
+            if (LayoutOf(type) is not { } part)
             {
-                return null;
+                layout = null;
+                break;
             }
 
+            isEndless |= _endlessRecords.Contains(type.Name);
             layout = layout.With(part);
         }
 
-        return _recordLayouts[key] = !_recursiveRecords.Contains(key) && layout is { Fields: <= MaximumRecordFields, Bytes: <= MaximumRecordBytes, References: <= MaximumRecordReferences }
+        if (!isEndless)
+        {
+            _ = _endlessRecords.Remove(key);
+        }
+
+        return _recordLayouts[key] = !isEndless && layout is { Fields: <= MaximumRecordFields, Bytes: <= MaximumRecordBytes, References: <= MaximumRecordReferences }
             ? layout
             : null;
     }

@@ -226,11 +226,19 @@ internal sealed partial class CSharpEmitter
         return false;
     }
 
-    /// <summary>Whether a short function reads an element or a field, itself or in the functions that it calls.</summary>
+    /// <summary>
+    /// Whether a function can read an element or a field, itself or in the functions that it calls. Only a short function
+    /// that never reaches itself is searched, because the two iterations cannot do the work of any other one together.
+    /// </summary>
     private bool ReadsMemory(FunctionDeclarationSyntax function)
     {
+        if (!IsExpandable(function) || OnlyResult(function) is not { } result)
+        {
+            return true;
+        }
+
         var functions = new HashSet<SyntaxNode>(ReferenceEqualityComparer.Instance);
-        foreach (var node in OperationTree.Walk(OnlyResult(function)!))
+        foreach (var node in OperationTree.Walk(result))
         {
             if (node is CallExpressionSyntax call)
             {

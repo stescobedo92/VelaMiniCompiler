@@ -85,7 +85,8 @@ internal sealed partial class CSharpEmitter
         }
         else
         {
-            if (length.Expression is not LiteralExpressionSyntax || value.FixedLength is not (>= 1 and <= 16384 and var count)
+            // The arena is a variable of the function, which a lambda cannot use.
+            if (_functionStart == 0 || length.Expression is not LiteralExpressionSyntax || value.FixedLength is not (>= 1 and <= 16384 and var count)
                 || count + _arenaLength > 16384)
             {
                 return false;

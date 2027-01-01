@@ -610,12 +610,8 @@ public sealed class LinearIndexTests
         fn main() -> Void { print(work(Array<Int>(9), 4)); }
         """, optimize: true);
 
-    private static void AssertMemory(string source)
-    {
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        _ = GeneratedProgram.Generate(source, optimize: true);
-        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 100_000_000);
-    }
+    private static void AssertMemory(string source) =>
+        Assert.InRange(GeneratedProgram.MemoryOf(() => GeneratedProgram.Generate(source, optimize: true)), 0, 100_000_000);
 
     /// <summary>Runs a body that computes a number and changes an array, and shows both or the failure.</summary>
     private static string Run(string body, int count, int fastLoops) => Run(Program(body, count), fastLoops);

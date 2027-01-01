@@ -170,6 +170,7 @@ internal sealed class GraphqlResponse(string document) : IDisposable
     /// <summary>Writes <c>"errors":[...]</c>.</summary>
     public void WriteErrors()
     {
+        var places = FindPlaces();
         Raw("\"errors\":["u8);
         for (var index = 0; index < _errors!.Count; index++)
         {
@@ -178,9 +179,9 @@ internal sealed class GraphqlResponse(string document) : IDisposable
             String(error.Message);
             if (error.Location is { } location)
             {
-                var before = document.AsSpan(0, Math.Min(location.Offset, document.Length));
+                var (line, column) = places[location.Offset];
                 Raw(",\"locations\":[{\"line\":"u8);
-                Number(LineCount(before, out var column));
+                Number(line);
                 Raw(",\"column\":"u8);
                 Number(column);
                 Raw("}]"u8);
@@ -215,17 +216,34 @@ internal sealed class GraphqlResponse(string document) : IDisposable
         Byte((byte)']');
     }
 
-    private static int LineCount(ReadOnlySpan<char> before, out int column)
+    /// <summary>Finds the line and the column of every error. It reads the document once, because many errors can be in a long one.</summary>
+    private Dictionary<int, (int Line, int Column)> FindPlaces()
     {
+        var places = new Dictionary<int, (int Line, int Column)>();
         var line = 1;
-        while (before.IndexOfAny('\r', '\n') is >= 0 and var end)
+        var start = 0;
+        var position = 0;
+        foreach (var offset in _errors!.Where(static error => error.Location is not null).Select(static error => error.Location!.Value.Offset).Distinct().Order())
         {
-            before = before[(end + (before[end..].StartsWith("\r\n") ? 2 : 1))..];
-            line++;
+            var end = Math.Min(offset, document.Length);
+            while (document.AsSpan(position, end - position).IndexOfAny('\r', '\n') is >= 0 and var length)
+            {
+                position += length + 1;
+                if (document.AsSpan(position - 1).StartsWith("\r\n"))
+                {
+                    // The line ends after both characters.
+                    continue;
+                }
+
+                line++;
+                start = position;
+            }
+
+            position = end;
+            places.Add(offset, (line, end - start + 1));
         }
 
-        column = before.Length + 1;
-        return line;
+        return places;
     }
 
     private byte[] Reserve(int count)

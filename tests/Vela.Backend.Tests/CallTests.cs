@@ -170,6 +170,28 @@ public sealed class CallTests
             await LanguageFeatureTests.RunAsync(compilation));
     }
 
+    /// <summary>The debugger shows the variables that a function value can use, but the arguments of the call have no name.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADefaultFunctionValueReadsSomeOfTheParametersBeforeIt(bool debugHooks)
+    {
+        var compilation = VelaCompiler.Compile(new SourceText("""
+            fn run(first: Int, second: Int, show: Fn<(), Void> = fn() -> Void { print(second); }) -> Void { show(); }
+            fn main() -> Void { let items = [1, 2]; run(items.count, items.count + 1); }
+            """, "defaults.vela"), new VelaCompileOptions(DebugHooks: debugHooks));
+        Assert.Empty(compilation.Diagnostics);
+        Assert.Equal(["3"], await LanguageFeatureTests.RunAsync(compilation));
+    }
+
+    /// <summary>The loop makes the function value a struct, which has a copy of each argument that it reads.</summary>
+    [Fact]
+    public void ADefaultFunctionValueInALoopReadsEveryParameterBeforeIt() => Assert.Equal("3 3 17 18 19", GeneratedProgram.RunBothWays("""
+        fn main() -> Void { let items = [1, 2]; run(items.count, items.count + 1); pick(items.count, 5, items.count + 5); }
+        fn run(first: Int, second: Int, show: Fn<(), Void> = fn() -> Void { print(second); }) -> Void { for i in 0..first { show(); } }
+        fn pick(a: Int, b: Int, c: Int, change: Fn<(Int), Int> = fn(x: Int) -> Int { return x + a * b + c; }) -> Void { for i in 0..3 { print(change(i)); } }
+        """).ReplaceLineEndings(" ").Trim());
+
     [Fact]
     public async Task AnyExpressionWithAFunctionTypeCanBeCalled()
     {

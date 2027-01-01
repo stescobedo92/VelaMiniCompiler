@@ -59,6 +59,14 @@ public static class VelaLoops
     public static Span<T> Window<T>(VelaVector<T>? array, long first, long last, long count) where T : struct =>
         array is null ? default : Window(array.Items, first, last, count);
 
+    /// <inheritdoc cref="Window{T}(VelaArray{T}, long, long, long)"/>
+    /// <param name="items">The elements of the array.</param>
+    /// <param name="first">The index of the first iteration.</param>
+    /// <param name="last">The index of the last iteration.</param>
+    /// <param name="count">The number of iterations.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Span<T> Window<T>(T[] items, long first, long last, long count) where T : struct => Window(items.AsSpan(), first, last, count);
+
     /// <summary>Gets a collection that is an element of another one, or null if the index is wrong.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T? Row<T>(VelaArray<T> rows, long index) where T : class
@@ -134,6 +142,9 @@ public static class VelaLoops
     /// <param name="count">The number of elements that each iteration changes.</param>
     public static int JoinedEnd(int start, int end, long count) =>
         start + (int)(Math.Min((long)end - start, Math.Clamp(JoinedWork / count, 4, JoinedIterations)) & ~3L);
+
+    /// <summary>Notes that a loop has changed the elements of a list, so that another one that is reading it notices.</summary>
+    public static void NoteChange<T>(VelaVector<T>? list) => list?.NoteChange();
 
     /// <summary>Tells whether all the elements of a window are finite numbers.</summary>
     public static bool AreFinite<T>(Span<T> window) where T : struct, INumberBase<T>

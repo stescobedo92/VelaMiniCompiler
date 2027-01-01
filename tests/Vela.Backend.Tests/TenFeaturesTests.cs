@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Vela.Core.Source;
 using Xunit;
 
@@ -194,6 +195,16 @@ public sealed class TenFeaturesTests
         Assert.Equal(wasm, target.IsWebAssembly);
         Assert.Equal(extension, target.ExecutableExtension);
     }
+
+    /// <summary>The .NET that a distribution builds names itself, and packages only exist for the names that every distribution shares.</summary>
+    [Theory]
+    [InlineData("linux-x64", Architecture.X64, "linux-x64")]
+    [InlineData("linux-musl-arm64", Architecture.Arm64, "linux-musl-arm64")]
+    [InlineData("ubuntu.24.04-x64", Architecture.X64, "linux-x64")]
+    [InlineData("fedora.42-arm64", Architecture.Arm64, "linux-arm64")]
+    [InlineData("alpine.3.22-x64", Architecture.X64, "linux-musl-x64")]
+    public void ALinuxDistributionUsesTheSharedTarget(string identifier, Architecture architecture, string expected) =>
+        Assert.Equal(expected, BuildTargetResolver.PortableLinuxIdentifier(identifier, architecture));
 
     [Fact]
     public void SharedLibraryNamesFollowTheTarget()

@@ -20,12 +20,18 @@ internal sealed partial class CSharpEmitter
     /// <summary>Gets whether a view can be in the generated code. An asynchronous function keeps its variables outside the stack.</summary>
     private bool UsesViews => _optimize && !_isEmittingAsyncFunction && !_options.DebugHooks;
 
-    /// <summary>Finds the variables of a function that can be views.</summary>
-    private void FindTextViews(IReadOnlyList<ParameterSyntax> parameters, IReadOnlyList<StatementSyntax> statements, bool isAsync)
+    /// <summary>Finds the variables of a function that can be views, and those whose collection or text builder nothing else has.</summary>
+    /// <param name="parameters">The parameters of the function.</param>
+    /// <param name="statements">The statements of the function.</param>
+    /// <param name="isAsync">Whether the function is asynchronous.</param>
+    /// <param name="result">The type that the function returns.</param>
+    /// <param name="name">The name of the function, or null for the statements outside any function.</param>
+    private void FindTextViews(IReadOnlyList<ParameterSyntax> parameters, IReadOnlyList<StatementSyntax> statements, bool isAsync, VelaType result, string? name)
     {
         InspectStatements(statements);
         InspectNames(_currentObject?.Syntax, parameters, statements);
-        _owned = _optimize && !isAsync && !_options.DebugHooks ? OwnedCollections.Of(statements) : OwnedCollections.None;
+        _owned = _optimize && !isAsync && !_options.DebugHooks ? OwnedCollections.Of(statements, TextOperation) : OwnedCollections.None;
+        _builderEnds = BuilderEnds.Of(statements, !result.IsSameAs(VelaType.Unit), _owned.Builders, result.IsSameAs(VelaType.Text) ? null : name);
         _textViews = _optimize && !isAsync && !_options.DebugHooks && _coreModuleAliases.ContainsValue(TextModule)
             ? TextViews.Of(parameters, statements, TextOperation)
             : new HashSet<int>();

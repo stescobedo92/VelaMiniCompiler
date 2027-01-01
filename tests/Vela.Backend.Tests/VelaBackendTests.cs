@@ -523,7 +523,7 @@ public sealed class VelaBackendTests
     {
         var target = BuildTargetResolver.Resolve(BuildTargetResolver.Auto);
         Assert.True(target.IsHostTarget);
-        Assert.False(string.IsNullOrWhiteSpace(target.RuntimeIdentifier));
+        Assert.StartsWith(BuildTargetResolver.HostOperatingSystem + "-", target.RuntimeIdentifier, StringComparison.Ordinal);
 
         var publishDirectory = CreateTemporaryDirectory();
         try

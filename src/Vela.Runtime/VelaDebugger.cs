@@ -452,7 +452,7 @@ public static class VelaDebugger
         }
     }
 
-    private static string FriendlyType(Type type)
+    internal static string FriendlyType(Type type)
     {
         if (type.IsArray)
         {
@@ -465,7 +465,7 @@ public static class VelaDebugger
             return FriendlyType(nullable) + "?";
         }
 
-        var name = type.Name;
+        var name = VelaTypeName.Of(type);
         var tick = name.IndexOf('`', StringComparison.Ordinal);
         if (tick < 0)
         {
