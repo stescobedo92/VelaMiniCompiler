@@ -796,6 +796,27 @@ public sealed class DeclarationCacheTests : IDisposable
         AssertSameAsClean(program, new VelaSyntaxCache(), null, allowErrors: true);
     }
 
+    /// <summary>What a function with a match receives decides how it is called, and a wrong field of a record is found then.</summary>
+    [Theory]
+    [InlineData("record A { x: MissingA; }\nrecord B { y: MissingB; n: Int; }\nfn f(b: B) -> Int { return match b.n { case 1 => 1, default => 2 }; }\nfn main() -> Int { var s = 0; for i in 0..3 { s += f(B(1, 2)); } return s; }")]
+    [InlineData("enum Light { Red, Green }\nrecord A { x: MissingA; }\nrecord B { y: MissingB; light: Light; fn price() -> Int { return match self.light { case Red => 1, case Green => 2 }; } }\nfn main() -> Int { var s = 0; let items: List<B> = []; for item in items { s += item.price(); } return s; }")]
+    [InlineData("enum Light { Red, Green }\nrecord A { x: MissingA; }\nrecord C { z: MissingC; }\nrecord B { c: C; light: Light; }\nfn price(b: B) -> Int { return match b.light { case Red => 1, case Green => 2 }; }\nfn main() -> Int { var s = 0; let items: List<B> = []; for item in items { s += price(item); } return s; }")]
+    public void TheErrorsOfTheRecordsComeInTheSameOrder(string source) =>
+        AssertSameAsClean([Unit("main.vela", source)], new VelaSyntaxCache(), null, allowErrors: true);
+
+    /// <summary>Two functions that call each other and receive functions: the first one that is asked gets the version for a struct.</summary>
+    [Fact]
+    public void TheFunctionsThatReceiveFunctionsAreTheSameOnes()
+    {
+        const string Source = """
+            fn main() -> Void { print(b(3, fn(x: Int) -> Int { return x * 2; })); print(a(2, fn(x: Int) -> Int { return x + 1; })); }
+            fn a(n: Int, f: Fn<(Int), Int>) -> Int { var s = 0; for i in 0..n { s += f(i); } if n > 0 { s += b(n - 1, f); } return s; }
+            fn b(n: Int, f: Fn<(Int), Int>) -> Int { var s = 0; for i in 0..n { s += f(i); } let g = fn(x: Int) -> Int { return x + 3; }; if n > 0 { s += a(n - 1, g); } return s; }
+            """;
+
+        AssertSameAsClean([Unit("main.vela", Source)], new VelaSyntaxCache(), null);
+    }
+
     private static VelaSourceDocument Unit(string path, string text) => new(new SourceText(text, path));
 
     /// <summary>One function per file, long enough to damage the stored code in several places.</summary>

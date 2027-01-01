@@ -265,7 +265,7 @@ internal sealed partial class CSharpEmitter
             _writer.WriteLine();
         }
 
-        // The keys need the fields of the enums, whose errors have to come in the order of a compilation without stored code.
+        // What the bodies are needs the fields of the enums, whose errors have to come first as they do without stored code.
         PrepareReuse(root);
         foreach (var record in root.Members.OfType<RecordDeclarationSyntax>())
         {

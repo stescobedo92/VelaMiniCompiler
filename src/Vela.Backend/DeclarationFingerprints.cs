@@ -237,7 +237,8 @@ internal sealed class DeclarationFingerprints
         }
     }
 
-    private static IEnumerable<FunctionDeclarationSyntax> FunctionsOf(StatementSyntax declaration) => declaration switch
+    /// <summary>Returns the functions that a declaration has, in the order in which a key asks about them.</summary>
+    internal static IEnumerable<FunctionDeclarationSyntax> FunctionsOf(StatementSyntax declaration) => declaration switch
     {
         FunctionDeclarationSyntax function => [function],
         RecordDeclarationSyntax record => record.Members.OfType<RecordMethodSyntax>().Select(static method => method.Function),

@@ -11,10 +11,31 @@ internal sealed partial class CSharpEmitter
     private void PrepareReuse(CompilationUnitSyntax root)
     {
         // Tooling and instrumentation need to visit every node, and loan checks follow calls through every body.
-        if (_options.SyntaxCache is not { } cache || _semantic is not null || _options.Coverage || _options.DebugHooks
+        if (_semantic is not null || _options.Coverage || _options.DebugHooks
             || _options.Profile || _options.OptimizationReport is not null || _options.HotFunctions is not null || _libraryMode || _imports.Count != 0
             || _coreModuleAliases.ContainsValue("vela.core.stream") || _coreModuleAliases.ContainsValue("vela.core.ownership")
             || _coreModuleAliases.ContainsValue(ParallelModule))
+        {
+            return;
+        }
+
+        // A key asks what every body is, which looks at the types that it receives and reports their errors. Asking here, in
+        // the order of the keys, gives the errors the same order when there is no stored code.
+        foreach (var member in root.Members)
+        {
+            if (member is FunctionDeclarationSyntax function)
+            {
+                _ = IsExpandable(function);
+                _ = SpecializedParameters(function);
+            }
+
+            foreach (var body in DeclarationFingerprints.FunctionsOf(member))
+            {
+                _ = KindIn(body, member);
+            }
+        }
+
+        if (_options.SyntaxCache is not { } cache)
         {
             return;
         }
@@ -26,13 +47,16 @@ internal sealed partial class CSharpEmitter
             _options.NuGet.Select(static package => package.ToString()).Append(_optimize ? "optimized" : "checked").Append(UsesValueRecords ? "values" : "references"),
             IsExpandable,
             SpecializedParameters,
-            (function, declaration) => (int)KindOf(function, declaration switch
-            {
-                RecordDeclarationSyntax record => FindDeclaredType(_modules.TypeKey(record.Identifier)),
-                ObjectDeclarationSyntax type => FindDeclaredType(_modules.TypeKey(type.Identifier)),
-                _ => null
-            }));
+            (function, declaration) => (int)KindIn(function, declaration));
     }
+
+    /// <summary>Returns what the functions that call a function, or a method of a declared type, do with its body.</summary>
+    private BodyKind KindIn(FunctionDeclarationSyntax function, StatementSyntax declaration) => KindOf(function, declaration switch
+    {
+        RecordDeclarationSyntax record => FindDeclaredType(_modules.TypeKey(record.Identifier)),
+        ObjectDeclarationSyntax type => FindDeclaredType(_modules.TypeKey(type.Identifier)),
+        _ => null
+    });
 
     /// <summary>
     /// Restarts the numbering of temporaries, which only have to be unique inside one C# method. The code of a
