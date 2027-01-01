@@ -86,17 +86,30 @@ public static class BuildTargetResolver
         "browser-wasm", "wasi-wasm"
     ];
 
+    private static readonly string Host = OperatingSystem.IsLinux()
+        ? PortableLinuxIdentifier(RuntimeInformation.RuntimeIdentifier, RuntimeInformation.ProcessArchitecture)
+        : RuntimeInformation.RuntimeIdentifier;
+
+    /// <summary>
+    /// Gets the runtime identifier that a Linux computer shares with the other distributions. The .NET that a distribution builds
+    /// has an identifier of its own, such as <c>ubuntu.24.04-x64</c>, and there are no packages for it.
+    /// </summary>
+    internal static string PortableLinuxIdentifier(string identifier, Architecture architecture) =>
+        identifier.StartsWith("linux-", StringComparison.Ordinal)
+            ? identifier
+            : $"{(identifier.StartsWith("alpine", StringComparison.Ordinal) ? "linux-musl" : "linux")}-{architecture.ToString().ToLowerInvariant()}";
+
     /// <summary>Resolves an alias, an explicit runtime identifier, or the current host target.</summary>
     public static BuildTarget Resolve(string? target)
     {
         if (string.IsNullOrWhiteSpace(target) || string.Equals(target, Auto, StringComparison.OrdinalIgnoreCase))
         {
-            return new BuildTarget(RuntimeInformation.RuntimeIdentifier, true);
+            return new BuildTarget(Host, true);
         }
 
         var trimmed = target.Trim();
         var rid = Aliases.TryGetValue(trimmed, out var alias) ? alias : trimmed;
-        return new BuildTarget(rid, string.Equals(rid, RuntimeInformation.RuntimeIdentifier, StringComparison.OrdinalIgnoreCase));
+        return new BuildTarget(rid, string.Equals(rid, Host, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Gets the names of processors that a native build accepts. The last one is the processor of this computer.</summary>

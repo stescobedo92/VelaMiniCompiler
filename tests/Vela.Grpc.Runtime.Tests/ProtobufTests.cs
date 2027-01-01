@@ -153,6 +153,32 @@ public sealed class ProtobufTests
         Assert.Equal(9, Expected.Parser.ParseFrom(bytes).Id);
     }
 
+    /// <summary>The compiler relies on it: the last case of a match takes every value that the other ones leave.</summary>
+    [Theory]
+    [InlineData(new byte[] { 0x08, 0 }, 0)]
+    [InlineData(new byte[] { 0x08, 2 }, 2)]
+    [InlineData(new byte[] { 0x08, 3 }, null)]
+    [InlineData(new byte[] { 0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F }, null)]
+    [InlineData(new byte[] { 0x08, 0x80, 0x80, 0x80, 0x80, 0x10 }, null)]
+    [InlineData(new byte[] { 0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 1 }, null)]
+    public void AnEnumOnlyReadsItsMembers(byte[] bytes, int? expected)
+    {
+        if (expected is { } member)
+        {
+            Assert.Equal(member, ReadMember(bytes));
+            return;
+        }
+
+        Assert.Equal("The field 1 has a value that its enum does not contain.", Assert.Throws<ProtoException>(() => ReadMember(bytes)).Message);
+
+        static int ReadMember(byte[] bytes)
+        {
+            var reader = new ProtoReader(bytes);
+            Assert.True(reader.Next(out _));
+            return reader.Enum(3);
+        }
+    }
+
     [Theory]
     [InlineData(new byte[] { 0x3A, 5, 1 }, "not valid Protobuf")]
     [InlineData(new byte[] { 0x3A, 1, 0xFF }, "not valid UTF-8")]

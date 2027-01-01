@@ -1,10 +1,13 @@
 using System.Collections.Immutable;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Vela.Backend;
 using Vela.Core.Source;
+using Vela.Core.Syntax;
 using Vela.Runtime;
 using Xunit;
 
@@ -59,25 +62,56 @@ internal static class GeneratedProgram
     /// <summary>Runs a program and returns what it writes to the console, with its exit code when it is not 0.</summary>
     public static string Run(string source, bool optimize) => Prepare(source, optimize)();
 
+    /// <summary>Runs a program with several files and returns what it writes to the console.</summary>
+    public static string Run(IReadOnlyList<VelaSourceDocument> files, bool optimize)
+    {
+        var compilation = VelaCompiler.Compile(files, options: new VelaCompileOptions { Optimize = optimize });
+        Assert.False(compilation.HasErrors, string.Join(Environment.NewLine, compilation.Diagnostics.Select(static diagnostic => $"{diagnostic.Code}: {diagnostic.Message}")));
+        return PrepareGenerated(compilation.GeneratedSource!)();
+    }
+
+    /// <summary>Returns the bytes that a compilation asks for. The compiler uses the thread for deep code, and .NET counts them by thread.</summary>
+    public static long MemoryOf(Action compile) => DeepSyntax.RunOnOwnThread(() =>
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        compile();
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    });
+
     /// <summary>Compiles a program and returns the function that runs it.</summary>
     /// <param name="change">Changes the generated code before it is compiled.</param>
-    public static Func<string> Prepare(string source, bool optimize, Func<string, string>? change = null)
+    public static Func<string> Prepare(string source, bool optimize, Func<string, string>? change = null) => PrepareGenerated(Generate(source, optimize), change);
+
+    private static Func<string> PrepareGenerated(string generated, Func<string, string>? change = null)
     {
-        var generated = Generate(source, optimize);
         Assert.Contains(ConsoleSetup, generated, StringComparison.Ordinal);
         generated = generated.Replace(ConsoleSetup, string.Empty, StringComparison.Ordinal);
-        generated = change is null ? generated : change(generated);
+        var bytes = Build(change is null ? generated : change(generated), CSharpOptions);
+        return () => Execute(bytes);
+    }
+
+    /// <summary>Compiles a library and returns the address of each function that it exports, by its symbol.</summary>
+    public static Dictionary<string, nint> Exports(string source, string package)
+    {
+        var library = VelaCompiler.CompileLibrary(new SourceText(source, "library.vela"), package);
+        Assert.Empty(library.Compilation.Diagnostics);
+        var image = Build(library.Compilation.GeneratedSource!, CSharpOptions.WithOutputKind(OutputKind.DynamicallyLinkedLibrary));
+        return Assembly.Load(image).GetType("Vela.Generated.VelaExports", throwOnError: true)!.GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .ToDictionary(static method => method.GetCustomAttribute<UnmanagedCallersOnlyAttribute>()!.EntryPoint!, static method => method.MethodHandle.GetFunctionPointer());
+    }
+
+    private static byte[] Build(string generated, CSharpCompilationOptions csharp)
+    {
         var options = new CSharpParseOptions(LanguageVersion.Latest);
         var compilation = CSharpCompilation.Create(
             "Generated" + Guid.NewGuid().ToString("N"),
             [CSharpSyntaxTree.ParseText(Usings, options), CSharpSyntaxTree.ParseText(generated, options)],
             References,
-            CSharpOptions);
+            csharp);
         using var image = new MemoryStream();
         var emitted = compilation.Emit(image);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)) + Environment.NewLine + generated);
-        var bytes = image.ToArray();
-        return () => Execute(bytes);
+        return image.ToArray();
     }
 
     private static string Execute(byte[] image)

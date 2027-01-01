@@ -183,13 +183,14 @@ internal sealed partial class CSharpEmitter
             return expanded;
         }
 
-        var target = ReferenceEquals(syntax, _unrolled) ? SelfCallPlaceholder : EscapeIdentifier(_modules.FunctionKey(syntax.Identifier));
+        var key = _modules.FunctionKey(syntax.Identifier);
+        var target = ReferenceEquals(syntax, _unrolled) ? SelfCallPlaceholder : EscapeIdentifier(key);
         var types = structs is not { Types.Count: > 0 }
             ? FormatTypeArguments(syntax.GenericParameters, typeArguments)
             : $"{SpecializedSuffix}<{string.Join(", ", syntax.GenericParameters.Select(parameter => CSharpType(typeArguments[parameter.Identifier.Text])).Concat(structs.Types))}>";
         return new ExpressionResult(
             CallResultType(syntax.ReturnType, syntax.AsyncKeyword, syntax.Identifier, function.GenericNames, typeArguments),
-            $"{FunctionQualifier}{target}{types}({arguments})")
+            $"{FunctionQualifier(key, scope)}{target}{types}({arguments})")
         {
             TailArguments = ReferenceEquals(syntax, _tailFunction) && call.Arguments.Count == syntax.Parameters.Count
                 && call.Arguments.All(static argument => !argument.IsNamed) ? arguments : null
@@ -267,7 +268,8 @@ internal sealed partial class CSharpEmitter
         IReadOnlyList<ParameterSyntax> parameters, string description, Scope scope)
     {
         var typeArguments = BindTypeArguments(call, genericParameters, description);
-        var arguments = EmitArguments(call, new CallTarget(description, parameters, genericNames, genericParameters), typeArguments, scope);
+        var hasFields = type is not ObjectSymbol { Syntax.Kind: ObjectDeclarationKind.Class };
+        var arguments = EmitArguments(call, new CallTarget(description, parameters, genericNames, genericParameters, hasFields), typeArguments, scope);
         return new ExpressionResult(
             type.ToType(genericNames.Length == 0 ? [] : [.. genericNames.Select(name => typeArguments[name])]),
             $"new {EscapeIdentifier(type.Key)}{FormatTypeArguments(genericParameters, typeArguments)}({arguments})");
@@ -441,7 +443,8 @@ internal sealed partial class CSharpEmitter
         // C# evaluates named arguments in the order of the source too.
         return order.Index().All(static item => item.Index == item.Item)
             ? string.Join(", ", codes)
-            : string.Join(", ", order.Select(index => $"{ParameterName(parameters[index])}: {codes[index]}"));
+            : string.Join(", ", order.Select(index =>
+                $"{(target.HasFields ? EscapeIdentifier(parameters[index].Identifier.Text) : ParameterName(parameters[index]))}: {codes[index]}"));
     }
 
     /// <summary>Returns the position of the parameter that receives <paramref name="argument"/>, or -1 after reporting it.</summary>
@@ -613,11 +616,13 @@ internal sealed partial class CSharpEmitter
     /// <param name="Parameters">The parameters, or the fields of a record or struct.</param>
     /// <param name="GenericNames">Every type parameter that the types of the parameters can use.</param>
     /// <param name="GenericParameters">The type parameters of the declaration itself, which the arguments can determine.</param>
+    /// <param name="HasFields">Whether the parameters are fields, which keep their name in C#.</param>
     private sealed record CallTarget(
         string Description,
         IReadOnlyList<ParameterSyntax> Parameters,
         IReadOnlyCollection<string> GenericNames,
-        IReadOnlyList<GenericParameterSyntax> GenericParameters);
+        IReadOnlyList<GenericParameterSyntax> GenericParameters,
+        bool HasFields = false);
 
     private sealed class BoundArgument(ExpressionResult value, SyntaxNode source)
     {

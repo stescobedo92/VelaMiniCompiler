@@ -50,10 +50,11 @@ internal sealed partial class CSharpEmitter
         _namesUsed = null;
         _group = null;
         _functionStructs = null;
+        _staysCall = false;
         InspectStatements(null);
     }
 
-    private bool TryReuse(FunctionDeclarationSyntax function, string? owner, out BodyMark mark)
+    private bool TryReuse(FunctionDeclarationSyntax function, string? owner, TypeSymbol? container, out BodyMark mark)
     {
         BeginDeclaration();
         if (_fingerprints is null || function.FfiKeyword is not null)
@@ -62,7 +63,7 @@ internal sealed partial class CSharpEmitter
             return false;
         }
 
-        var key = _fingerprints.Of(function, owner);
+        var key = _fingerprints.Of(function, owner, IsShort(function, container));
         mark = new BodyMark(true, key, _writer.Length, _diagnostics.Items.Count, _sharedUses);
         return _options.SyntaxCache!.TryReuse(key, _writer);
     }

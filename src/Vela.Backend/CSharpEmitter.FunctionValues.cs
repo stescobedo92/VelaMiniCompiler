@@ -186,7 +186,7 @@ internal sealed partial class CSharpEmitter
             return null;
         }
 
-        var names = Enumerable.Range(0, type.TypeArguments.Count - 1).Select(static index => "argument" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
+        var names = Enumerable.Range(0, type.TypeArguments.Count - 1).Select(static index => "__velaArgument" + index.ToString(CultureInfo.InvariantCulture)).ToArray();
         var parameters = string.Join(", ", names.Select((name, index) => $"{CSharpType(type.TypeArguments[index])} {name}"));
         var result = type.TypeArguments[^1].IsSameAs(VelaType.Unit) ? string.Empty : "return ";
         FunctionStruct? created = null;
@@ -216,7 +216,7 @@ internal sealed partial class CSharpEmitter
 
         if (isInlined)
         {
-            writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+            writer.WriteLine("    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
         }
 
         var result = type.TypeArguments[^1];
@@ -384,7 +384,7 @@ internal sealed partial class CSharpEmitter
         writer.WriteLine("{");
         writer.WriteLine($"    public static int Count => {reads.Count.ToString(CultureInfo.InvariantCulture)};");
         writer.WriteLine($"    public static int Subtracted => {order.Index().Sum(static key => key.Item.IsSubtracted ? 1 << key.Index : 0).ToString(CultureInfo.InvariantCulture)};");
-        writer.WriteLine("    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+        writer.WriteLine("    [global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
         writer.WriteLine($"    public long ReadKey({CSharpType(element)} {item}, int key) => {string.Concat(reads.SkipLast(1).Select(static (read, index) => $"key == {index.ToString(CultureInfo.InvariantCulture)} ? {read} : "))}{reads[^1]};");
         writer.WriteLine("}");
         AddFunctionStruct(writer.ToString());

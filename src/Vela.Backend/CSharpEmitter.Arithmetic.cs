@@ -119,7 +119,7 @@ internal sealed partial class CSharpEmitter
 
         var (first, second) = (left, right);
         string Single() => $"VelaNumeric.{method}({first.Code}, {second.Code}, {location})";
-        if (!_optimize || !IsReal(type) || OperandOf(ref left, leftNames) is not { } leftValue || OperandOf(ref right, rightNames) is not { } rightValue)
+        if (!_optimize || !IsReal(type) || OperandOf(ref left, binary.Left, leftNames) is not { } leftValue || OperandOf(ref right, binary.Right, rightNames) is not { } rightValue)
         {
             return new ExpressionResult(type, Single());
         }
@@ -238,17 +238,19 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>
     /// Returns an operand that can run without a test. An operand that is not arithmetic, such as a call, stays in its place
-    /// and keeps its value in a variable. Returns null if it cannot, because a function value can change the variables.
+    /// and keeps its value in a variable. Returns null if it cannot, because a function value or an assignment can change the
+    /// variables that the place of the result, or the repetition after a failure, reads later.
     /// </summary>
     /// <param name="names">Which of the variables read by the statement belong to the operand.</param>
-    private PureValue? OperandOf(ref ExpressionResult operand, Range names)
+    private PureValue? OperandOf(ref ExpressionResult operand, ExpressionSyntax source, Range names)
     {
         if (PureOf(operand) is { } pure)
         {
             return pure;
         }
 
-        if (_hasClosures || operand.Code.Contains("await ", StringComparison.Ordinal))
+        if (_hasClosures || operand.Code.Contains("await ", StringComparison.Ordinal)
+            || OperationTree.Walk(source).Any(static node => node is AssignmentExpressionSyntax))
         {
             return null;
         }
@@ -634,6 +636,10 @@ internal sealed partial class CSharpEmitter
         ? $"VelaElements.Set({items}, {index}, {value}, {location})"
         : $"{receiver.Code}.Set({index}, {value}, {location})";
 
+    /// <summary>Returns the code that changes an element and has its new value.</summary>
+    private static string ElementPut(ExpressionResult receiver, string index, string value, string location) =>
+        $"VelaElements.Put({receiver.Items ?? receiver.Code}, {index}, {value}, {location})";
+
     /// <summary>
     /// Declares a variable with the elements of an array, which never change place. Reading an element then does not look
     /// for them first, and .NET can move their checks out of a loop.
@@ -896,7 +902,7 @@ internal sealed partial class CSharpEmitter
         var parameters = names.Where(static variable => IsCSharpName(variable.CSharpCode) && variable.CSharpCode != "this")
             .DistinctBy(static variable => variable.CSharpCode).ToArray();
         _writer.WriteLine($"throw {name}({string.Join(", ", parameters.Select(static variable => variable.CSharpCode).Concat(group.Kept.Select(static kept => kept.Name)))});");
-        _writer.WriteLine("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
+        _writer.WriteLine("[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]");
         _writer.WriteLine($"Exception {name}({string.Join(", ", parameters.Select(static variable => $"{ReplayType(variable)} {variable.CSharpCode}").Concat(group.Kept.Select(static kept => $"{kept.Type} {kept.Name}")))})");
         _writer.WriteLine("{");
         _writer.Indent();
@@ -923,7 +929,8 @@ internal sealed partial class CSharpEmitter
         _ => CSharpType(variable.Type)
     };
 
-    private static bool IsCSharpName(string code) => code.Length > 0 && (char.IsLetter(code[0]) || code[0] is '_' or '@') && code.AsSpan(1).IndexOfAnyExcept(NameCharacters) < 0;
+    /// <summary>Whether the code is the name of a variable, and not a value such as the <c>true</c> of a constant.</summary>
+    private static bool IsCSharpName(string code) => code.Length > 0 && code is not ("true" or "false") && (char.IsLetter(code[0]) || code[0] is '_' or '@') && code.AsSpan(1).IndexOfAnyExcept(NameCharacters) < 0;
 
     /// <summary>Writes an assignment that is a statement, now or together with the ones around it.</summary>
     private void WriteAssignment(ExpressionResult assignment, SyntaxNode source, Scope scope)
@@ -931,7 +938,7 @@ internal sealed partial class CSharpEmitter
         if (!TryWriteCounter(assignment, source) && (assignment.Store is not { } store || !TryJoinGroup(store, source)))
         {
             FlushGroup();
-            _writer.WriteLine($"{assignment.Code};");
+            _writer.WriteLine($"{assignment.Statement};");
         }
 
         if (assignment.Store is { Local: { } variable } known)
