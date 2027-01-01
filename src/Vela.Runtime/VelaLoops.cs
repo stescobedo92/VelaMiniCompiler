@@ -59,6 +59,14 @@ public static class VelaLoops
     public static Span<T> Window<T>(VelaVector<T>? array, long first, long last, long count) where T : struct =>
         array is null ? default : Window(array.Items, first, last, count);
 
+    /// <inheritdoc cref="Window{T}(VelaArray{T}, long, long, long)"/>
+    /// <param name="items">The elements of the array.</param>
+    /// <param name="first">The index of the first iteration.</param>
+    /// <param name="last">The index of the last iteration.</param>
+    /// <param name="count">The number of iterations.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Span<T> Window<T>(T[] items, long first, long last, long count) where T : struct => Window(items.AsSpan(), first, last, count);
+
     /// <summary>Gets a collection that is an element of another one, or null if the index is wrong.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static T? Row<T>(VelaArray<T> rows, long index) where T : class
