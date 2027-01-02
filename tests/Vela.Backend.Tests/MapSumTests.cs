@@ -56,6 +56,19 @@ public sealed class MapSumTests
         static int Count(string code, string name) => code.Split($"VelaHashMap.{name}(").Length - 1;
     }
 
+    [Theory]
+
+    // The sum has the number that the map had before the call, which writes another one.
+    [InlineData("counts[1] = counts.get_or(1, 0) + near(1, counts);")]
+    [InlineData("let next = fn(i: Int) -> Int { return change(counts, i); }; counts[1] = counts.get_or(1, 0) + next(1);")]
+    public void ACallThatChangesTheMapDoesNotChangeTheSum(string statement) =>
+        Assert.Equal("6\n", GeneratedProgram.RunBothWays("""
+            fn change(counts: HashMap<Int, Int>, i: Int) -> Int { counts[i] = 100; return 1; }
+            fn near(i: Int, counts: HashMap<Int, Int>, by: Int = change(counts, i)) -> Int { return by; }
+            fn next(i: Int) -> Int { return i + 1; }
+
+            """ + Program("let counts = HashMap<Int, Int>(); counts[1] = 5; " + statement + " print(counts[1]);")).ReplaceLineEndings("\n"));
+
     [Fact]
     public void KeysAndNumbersOfEveryKindGiveTheSameResult()
     {

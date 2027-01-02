@@ -28,6 +28,9 @@ internal sealed partial class CSharpEmitter
     // Two indexes that are farther from each other than this do not share a base.
     private const long MaximumLinearOffset = 1 << 20;
 
+    // Each index is compared with the bases that a loop has, so a very long body would take a long time.
+    private const int MaximumBases = 64;
+
     // A loop with more other work for each element takes the same time without the tests. This is in parts of the syntax.
     private const int MaximumElementSize = 200;
 
@@ -129,8 +132,16 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>What the compiler knows about the indexes of a loop.</summary>
-    private sealed class LinearLoop(string prefix, LinearRange? range)
+    private sealed class LinearLoop(string prefix, LinearRange? range, SyntaxNode syntax)
     {
+        private HashSet<ExpressionSyntax>? _targets;
+
+        public SyntaxNode Syntax { get; } = syntax;
+
+        /// <summary>Gets the variables and the elements that the loop changes.</summary>
+        public HashSet<ExpressionSyntax> Targets => _targets ??= OperationTree.Walk(Syntax).OfType<AssignmentExpressionSyntax>()
+            .Select(static assignment => assignment.Target).ToHashSet<ExpressionSyntax>(ReferenceEqualityComparer.Instance);
+
         public string Prefix { get; } = prefix;
 
         /// <summary>Gets the numbers of a <c>for</c> loop, or null for a <c>while</c> loop.</summary>
@@ -149,6 +160,15 @@ internal sealed partial class CSharpEmitter
         public List<LinearBase> Bases { get; } = [];
 
         public List<LinearElements> Rows { get; } = [];
+
+        /// <summary>Gets the rows of tables that are the same in all iterations.</summary>
+        public List<LinearRow> FixedRows { get; } = [];
+
+        /// <summary>Gets the row that each index reads, or null when it is not the same in all iterations.</summary>
+        public Dictionary<IndexExpressionSyntax, LinearRow?> RowReads { get; } = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>Gets or sets whether no iteration changes the rows of a table, or null when nobody has looked at it.</summary>
+        public bool? KeepsRows { get; set; }
 
         public Dictionary<IndexExpressionSyntax, (LinearElements Row, long Offset)> Elements { get; } = new(ReferenceEqualityComparer.Instance);
 
@@ -215,7 +235,7 @@ internal sealed partial class CSharpEmitter
 
         var prefix = "__velaLinear" + identifier;
         var linearRange = new LinearRange(start, end, range.IsInclusive, prefix + "Last", step, "__velaRangeStep" + identifier, stride.Min > 0);
-        var linear = new LinearLoop(prefix, linearRange);
+        var linear = new LinearLoop(prefix, linearRange, loop.Body);
         var name = loop.Syntax.Identifier.Text;
         HideAssigned(linear, loop.Body);
         linear.Names[name] = LinearIndex.OfVariable(name, numbers);
@@ -243,7 +263,7 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Whether a loop is one that the compiler can write twice: it has no loop inside, and nothing else is written in parts.</summary>
     private bool MayHaveLinearIndexes(SyntaxNode body) =>
-        _optimize && _semantic is null && !_isEmittingAsyncFunction && !_isInBatch && !_hasShortRows && !_localStorage && _linearLoop is null && _keptLoop is null && _group is null
+        _optimize && _semantic is null && !_isEmittingAsyncFunction && !_isInBatch && !_hasShortRows && _linearLoop is null && _keptLoop is null && _group is null
         && !_diagnostics.HasErrors && !OperationTree.Walk(body).Any(static node => node is ForStatementSyntax or WhileStatementSyntax);
 
     private static void HideAssigned(LinearLoop linear, SyntaxNode loop)
@@ -321,9 +341,9 @@ internal sealed partial class CSharpEmitter
                 case LetStatementSyntax let:
                     FindLinear(let.Initializer, linear, state, scope);
                     var form = let.Type is null || TextOf(let.Type) == "Int" ? LinearIndexOf(let.Initializer, linear, scope) : null;
-                    if (form is not null && Unwrap(let.Initializer) is BinaryExpressionSyntax && IntervalOf(form, linear, state) is { } interval)
+                    if (form is not null && Unwrap(let.Initializer) is BinaryExpressionSyntax && IntervalOf(form, linear, state) is { } interval
+                        && BaseOf(form, linear) is { } known)
                     {
-                        var known = BaseOf(form, linear);
                         linear.Values[let.Initializer] = (known, known.OffsetOf(form));
                         AddTests(linear, interval, form, static (index, value, tests) => index.AddNumberTests(value, tests));
                     }
@@ -614,6 +634,8 @@ internal sealed partial class CSharpEmitter
                     : null;
             case UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation:
                 return LinearIndexOf(negation.Operand, linear, scope) is { } operand ? LinearIndex.Combine(TokenKind.Minus, LinearIndex.OfNumber(0), operand) : null;
+            case MemberAccessExpressionSyntax { Member.Text: "length", Receiver: IndexExpressionSyntax index } when LinearRowOf(index, linear, scope) is { IsPlain: true } row:
+                return LinearIndex.OfName(row.Name + ".Length", ValueRange.Count);
         }
 
         // The rest has to be the same in all the iterations. A function value could change a variable that it shares.
@@ -637,15 +659,20 @@ internal sealed partial class CSharpEmitter
 
     private bool TryAddElement(IndexExpressionSyntax index, LinearLoop linear, LoopState state, Scope scope)
     {
-        if (index.Receiver is not NameExpressionSyntax { Identifier.Text: var array } || linear.Names.ContainsKey(array)
-            || !scope.TryLookup(array, out var variable) || variable.Items is not { } items
-            || LinearIndexOf(index.Index, linear, scope) is not { } form || form.Range.Max < 0 || form.Range.Min >= Array.MaxLength
-            || IntervalOf(form, linear, state) is not { } interval)
+        if (LinearRowOf(index, linear, scope) is not null)
+        {
+            return true;
+        }
+
+        if (LinearArrayOf(index.Receiver, linear, scope) is not { Items: var items, Element: var element }
+            // Making the new row takes much more time than testing where it goes.
+            || (element.Name == "Array" && linear.Targets.Contains(index))
+            || LinearIndexOf(index.Index, linear, scope) is not { } form || !CanBeIndex(form)
+            || IntervalOf(form, linear, state) is not { } interval || BaseOf(form, linear) is not { } known)
         {
             return false;
         }
 
-        var known = BaseOf(form, linear);
         var row = linear.Rows.Find(row => row.Items == items && row.Base == known);
         if (row is null)
         {
@@ -666,12 +693,12 @@ internal sealed partial class CSharpEmitter
         return true;
     }
 
-    /// <summary>Returns the indexes that only differ from one in a number that is not very large.</summary>
-    private static LinearBase BaseOf(LinearIndex form, LinearLoop linear)
+    /// <summary>Returns the indexes that only differ from one in a number that is not very large, or null when the loop has too many.</summary>
+    private static LinearBase? BaseOf(LinearIndex form, LinearLoop linear)
     {
         var known = linear.Bases.Find(each => each.Form.Variable == form.Variable && each.Form.Slope.IsSame(form.Slope) && each.Form.Fixed.IsNear(form.Fixed)
             && Int128.Abs((Int128)form.Fixed.Offset - each.Form.Fixed.Offset) <= MaximumLinearOffset);
-        if (known is not null)
+        if (known is not null || linear.Bases.Count == MaximumBases)
         {
             return known;
         }

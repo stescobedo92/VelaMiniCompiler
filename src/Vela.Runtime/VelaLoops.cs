@@ -43,7 +43,7 @@ public static class VelaLoops
 
     /// <summary>Gets a reference to an element that exists, or to the place of the first one when the index is zero.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static ref T Element<T>(T[] items, long index) where T : struct => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(items), (nint)index);
+    public static ref T Element<T>(T[] items, long index) => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(items), (nint)index);
 
     /// <summary>Gets the elements that a loop uses, or nothing if one of its indexes is wrong.</summary>
     /// <param name="array">The array, or null when it was not found.</param>
@@ -66,6 +66,10 @@ public static class VelaLoops
     /// <param name="count">The number of iterations.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Span<T> Window<T>(T[] items, long first, long last, long count) where T : struct => Window(items.AsSpan(), first, last, count);
+
+    /// <summary>Gets the elements of a row, or none if it is missing.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static T[] Items<T>(VelaArray<T>? row) where T : struct => row is null ? [] : row.Storage;
 
     /// <summary>Gets a collection that is an element of another one, or null if the index is wrong.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

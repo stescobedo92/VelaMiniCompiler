@@ -275,7 +275,8 @@ internal sealed partial class CSharpEmitter
     /// <param name="end">The C# variable with the end of the loop.</param>
     private List<string>? ChoiceLoopLines(HirFor loop, RangeExpressionSyntax range, Scope scope, VariableSymbol variable, string identifier, string start, string end)
     {
-        if (!variable.Type.IsSameAs(VelaType.Int) || (range.Step is not null && !IsOne(range.Step, out _)))
+        // As in a while: a function with an array in the stack or in bits keeps the loops that it had before the blocks.
+        if (_localStorage || !variable.Type.IsSameAs(VelaType.Int) || (range.Step is not null && !IsOne(range.Step, out _)))
         {
             return null;
         }

@@ -591,8 +591,13 @@ internal sealed partial class CSharpEmitter
     }
 
     /// <summary>Adds what the optimizer needs to know about reading an element of a list or an array.</summary>
-    private ExpressionResult ElementRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source) =>
-        LinearElement(source) is { } element ? LinearRead(TestedRead(receiver, index, type, source), element, receiver.Type) : TestedRead(receiver, index, type, source);
+    private ExpressionResult ElementRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source)
+    {
+        var read = TestedRead(receiver, index, type, source);
+        return LinearElement(source) is not { } element ? read
+            : IsTable(receiver.Type) ? LinearRowRead(read, element, receiver.Type, source)
+            : LinearRead(read, element, receiver.Type);
+    }
 
     private ExpressionResult TestedRead(ExpressionResult receiver, ExpressionResult index, VelaType type, SyntaxNode source)
     {
@@ -607,7 +612,7 @@ internal sealed partial class CSharpEmitter
         var result = new ExpressionResult(type, receiver.Items is { } items
             ? $"VelaElements.Get({items}, {index.Code}, {location})"
             : $"{receiver.Code}.Get({index.Code}, {location})");
-        if (!_optimize || receiver.Type.Name is not ("Array" or "List") || !IsReal(type) || receiver.Pure is not { } collection
+        if (!_optimize || receiver.Type.Name is not ("Array" or "List") || !IsReal(type) || (receiver.Elements ?? receiver.Pure) is not { } collection
             || index.Wide is { HasTestedFactors: true } || ElementIndex(index) is not { } place)
         {
             return result;
@@ -675,7 +680,7 @@ internal sealed partial class CSharpEmitter
         return !_optimize || !IsBuiltInCollection(receiver.Type) ? result : result with
         {
             Range = HasRange(type) ? ValueRange.Count : null,
-            Pure = receiver.Pure is not { } collection ? null
+            Pure = (receiver.Items is null ? receiver.Pure : receiver.Elements ?? receiver.Pure) is not { } collection ? null
                 : receiver.Items is { } items ? new PureValue($"{items}.{property}")
                 : new PureValue($"{collection.Code}.{property}") { Reads = [.. collection.Reads, receiver.Type + "." + property] }
         };
@@ -727,27 +732,32 @@ internal sealed partial class CSharpEmitter
         _ => false
     };
 
-    private bool IsPlainArithmetic(ExpressionSyntax expression) => expression switch
+    /// <summary>Whether an expression only computes a value, so nothing can change while the program does it.</summary>
+    private bool IsPlainArithmetic(ExpressionSyntax expression) => IsPlainArithmetic(expression, CallsVariable);
+
+    /// <param name="callsVariable">Whether a call can be to a variable of the function that has the expression.</param>
+    private bool IsPlainArithmetic(ExpressionSyntax expression, Func<CallExpressionSyntax, bool> callsVariable) => expression switch
     {
         LiteralExpressionSyntax or NameExpressionSyntax => true,
-        MemberAccessExpressionSyntax member => IsPlainArithmetic(member.Receiver),
-        IndexExpressionSyntax index => IsPlainArithmetic(index.Receiver) && IsPlainArithmetic(index.Index),
-        ParenthesizedExpressionSyntax group => IsPlainArithmetic(group.Expression),
-        UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation => IsPlainArithmetic(negation.Operand),
+        MemberAccessExpressionSyntax member => IsPlainArithmetic(member.Receiver, callsVariable),
+        IndexExpressionSyntax index => IsPlainArithmetic(index.Receiver, callsVariable) && IsPlainArithmetic(index.Index, callsVariable),
+        ParenthesizedExpressionSyntax group => IsPlainArithmetic(group.Expression, callsVariable),
+        UnaryExpressionSyntax { OperatorToken.Kind: TokenKind.Minus } negation => IsPlainArithmetic(negation.Operand, callsVariable),
         BinaryExpressionSyntax
         {
             OperatorToken.Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent
                 or TokenKind.Ampersand or TokenKind.Pipe or TokenKind.Caret or TokenKind.LessLess or TokenKind.GreaterGreater
         } binary =>
-            IsPlainArithmetic(binary.Left) && IsPlainArithmetic(binary.Right),
-        CallExpressionSyntax { TypeArguments.Count: 0 } call => IsPlainFunction(call) && call.Arguments.All(argument => !argument.IsNamed && IsPlainArithmetic(argument.Expression)),
+            IsPlainArithmetic(binary.Left, callsVariable) && IsPlainArithmetic(binary.Right, callsVariable),
+        CallExpressionSyntax { TypeArguments.Count: 0 } call => IsPlainFunction(call, callsVariable)
+            && call.Arguments.All(argument => !argument.IsNamed && IsPlainArithmetic(argument.Expression, callsVariable)),
         _ => false
     };
 
-    private bool IsPlainFunction(CallExpressionSyntax call) => call.Callee switch
+    private bool IsPlainFunction(CallExpressionSyntax call, Func<CallExpressionSyntax, bool> callsVariable) => !callsVariable(call) && call.Callee switch
     {
         NameExpressionSyntax name when TryGetNumericType(name.Identifier.Text, out _) => true,
-        _ when CalledFunction(call) is { } function => IsExpandable(function),
+        _ when CalledFunction(call) is { } function => IsExpandable(function) && HasPlainDefaults(call, function),
         _ => IsMathFunction(call)
     };
 

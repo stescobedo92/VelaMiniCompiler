@@ -111,6 +111,7 @@ Some loops run as before, one element at a time:
 - The body calls another function, prints or has a `break`, or the condition of the `while` is more than one comparison.
 - An `if` protects more work than what the loop does outside it. All the elements would pay for work that perhaps few of them need, such as `if active[i] > 0.0 { speed[i] = math.sqrt(energy[i]); }`.
 - The body only copies elements, without a comparison or an operation.
+- The loop comes after an array that has another optimization in the same function: an `Array<Bool>` with [one bit per element](#bool-arrays), or an `Array<Int>` with those conditions whose length is a number of 16,384 or less, such as `Array<Int>(256)`.
 
 A loop that writes in several arrays under a condition usually takes between 30% and 60% of the time that it took when nobody can guess the condition. When the condition repeats every few iterations, the processor guesses it, and the loop can take up to 1.8 times as long. With `--cpu x86-64-v3`, a loop over `Int` or `Double` hardly loses, because one instruction writes the chosen elements.
 
@@ -214,23 +215,45 @@ fn blur(table: Array<Int>, result: Array<Int>, rows: Int, width: Int) -> Void {
 Every index is checked. In a loop like the inner one, where each iteration changes the indexes by the same amount, the program checks the first and the last one before it starts and then uses the cells directly. If one of them does not exist, it checks each cell as always, and fails in the same one with the same message.
 
 - It works in a loop that has no other loop inside: a `for` over a range of `Int`, or a `while` whose condition limits a variable that only grows or only shrinks, as in `while j >= 0 && values[j] > x`. The amount has to be a number in the source, such as `j -= 1`.
-- The array has numbers or `Bool`. It is a variable or a parameter, and the loop does not assign another array to it. If it is a field, give it a name before the loop: `let cells = grid.cells;`. Do the same with a field, or the `count` of a list, that the index or the condition of a `while` uses: `let width = grid.width;`. A `List` checks each index.
+- The array has numbers or `Bool`, or it is a table made of rows like those: [see below](#rows). It is a variable or a parameter, and the loop does not assign another array to it. If it is a field, give it a name before the loop: `let cells = grid.cells;`. Do the same with a field, or the `count` of a list, that the index or the condition of a `while` uses: `let width = grid.width;`. A `List` checks each index.
 - The index is made with `+`, `-` and `*`, and only the variable of the loop changes in it. In `values[order[i]]`, only `order[i]` is checked before the loop.
 - A condition limits the cells that it protects: `if column > 0 { total += table[cell - 1]; }` does not need the cell before the first one.
 - Walk the cells of a row in the inner loop. They are together in memory, and the ones of a column are not.
-- Put the loop in a function that receives the table. An `async fn` checks each index. So can a function after it creates an `Array<Bool>`, or an `Array<Int>` whose length is a number such as `Array<Int>(256)`, that it only uses by index or through `length`: that array has another optimization, and the loops after it do not have this one.
+- Put the loop in a function that receives the table. An `async fn` checks each index. An `Array<Bool>` with [one bit per element](#bool-arrays), or an `Array<Int>` with those conditions whose length is a number of 16,384 or less, such as `Array<Int>(256)`, has another optimization instead of this one.
 
 The check before the loop takes as long as a few iterations, so a loop that has fewer checks each cell. So does one with so much other work for each cell that nobody would notice the difference.
 
 Nobody knows how many iterations a `while` has, or a `for` with `break` or `return`. They check each cell in the first two, and then the first and the last index of the rest, if all of this is true:
 
-- The body is short and has no `continue`. The arithmetic of the indexes also counts, so a body with two conditions over several cells of a table can be too long. A name for an index that repeats makes it shorter.
-- An index has arithmetic inside the brackets, such as `table[row * width + column]`, or the loop uses two or more different cells, with indexes like the ones above, and does not change all of them. A `while` that only looks for `a[i]` or adds it to a total checks every index, and so does one that swaps `a[i]` and `a[j]`. A name hides the arithmetic: after `let cell = row * width + column;`, one of these loops that only uses `table[cell]` checks every index.
+- The body is short, and does not have `break` and `continue` at the same time. The arithmetic of the indexes also counts, so a body with two conditions over several cells of a table can be too long. A name for an index that repeats makes it shorter.
+- An index has arithmetic, such as `table[row * width + column]`, or the loop uses two or more different cells, with indexes like the ones above, and does not change all of them, or it uses [a row of a table](#rows). A `while` that only looks for `a[i]` or adds it to a total checks every index, and so does one that swaps `a[i]` and `a[j]`.
 - A `while` is in a function without function values and without `try`.
 
-In a `for`, the gain starts with rows of two or three cells. A `while`, or a `for` with `break` or `return`, needs longer ones: with fewer than four cells it checks all of them. The gain grows with the length. A loop that almost always has no iterations, or only one, takes longer, because it also has to find out that it is short.
+In a `for`, the gain starts with rows of two or three cells. A `while`, or a `for` with `break` or `return`, needs longer ones: with fewer than four cells it checks all of them. The gain grows with the length. A loop that almost always has no iterations, or only one, takes longer, because it also has to find out that it is short. One that compares two rows, and finds a difference in the first cells, can take up to twice as long. One that counts the cells that meet a condition, three cells of a row at a time, such as the neighbors of a cell, took 35% longer on one of our computers and 5% longer on the other.
 
 `vela build --optimization-report` shows these loops with the text `Checked the indexes once`. One that also keeps an element for the next iteration, such as `a[i - 1]`, can show `Reused elements across iterations` instead.
+
+### A table made of rows {#rows}
+
+An `Array<Array<Int>>` keeps each row in its own array, so `table[row][column]` finds the row first and the cell after it. When the row is the same in all the iterations, the inner loop finds it once:
+
+```vela
+fn areas(cells: Array<Array<Int>>, sums: Array<Array<Int>>, count: Int) -> Void {
+    for row in 1..count {
+        for column in 1..count {
+            sums[row][column] = cells[row][column] + sums[row - 1][column] + sums[row][column - 1] - sums[row - 1][column - 1];
+        }
+    }
+}
+```
+
+- The rows have numbers or `Bool`. A table can also have tables as rows, as in `cube[z][y][x]`. With a `List` of rows, most loops find the row in each iteration.
+- The loop does not put another row in any table, and only calls functions that are one arithmetic expression, such as `math.max`. If it calls a method, `print`, a function with an `if` or a function that a variable keeps, or if it has a `switch` or a `$"..."`, it finds the row in each iteration.
+- A row that does not exist only fails when the program uses it, in the same iteration and with the same message as always. A loop with an `if` that skips a row that does not exist, such as the one before the first, takes longer than it would without this: up to 1.7 times as long with rows of 3 cells, and 1.2 times with 40. Give those rows a loop without that part.
+- In a loop over a column, as in `table[row][0]` for each `row`, the program checks the first and the last row before the loop, and the cell of each one in its iteration.
+- A loop that keeps the smaller or the greater number, such as the one of the shortest paths between all the pairs of a graph, [computes several elements at a time](#choices) first. It finds the rows once for the iterations that are left.
+
+One array with `row * width + column` still takes less memory, and its rows are together.
 
 ## Compare two builds {#compare}
 

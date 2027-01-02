@@ -83,7 +83,7 @@ internal sealed partial class CSharpEmitter
         _written = null;
         _caller = null;
         _staysCall = false;
-        InspectStatements(null);
+        InspectStatements(null, null);
     }
 
     /// <summary>Starts the code of a function or method, or writes the stored one if nothing that it depends on changed.</summary>

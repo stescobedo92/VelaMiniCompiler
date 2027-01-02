@@ -574,6 +574,7 @@ internal sealed partial class CSharpEmitter
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
         _staysCall = StaysCall(function, container);
+        InspectStatements(function.Body.Statements, scope);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null, returnType, function.Identifier.Text);
 
         foreach (var parameter in function.Parameters)
@@ -801,6 +802,7 @@ internal sealed partial class CSharpEmitter
         _bindingScope = function.Span;
         InspectBody(function.Body.Span);
         _staysCall = StaysCall(function, null);
+        InspectStatements(function.Body.Statements, scope);
         FindTextViews(function.Parameters, function.Body.Statements, function.AsyncKeyword is not null, returnType, function.Identifier.Text);
         var specialized = SpecializedParameters(function);
         var structs = new List<(int Index, VelaType Type)>();

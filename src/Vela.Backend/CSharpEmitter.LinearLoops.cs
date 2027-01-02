@@ -16,8 +16,9 @@ internal sealed partial class CSharpEmitter
     // How many iterations of the normal loop go before the tests when nobody knows how many there are.
     private const int FirstIterations = 2;
 
-    // With them, the program has the body four times. This is how many parts the syntax of a body can have.
-    private const int MaximumRepeatedSize = 100;
+    // With them, the program has the body four times. This is how many parts the syntax of a body can have: with 100, the loops of
+    // dynamic programming over two rows did not fit, and with 400, long bodies such as a Sobel filter took up to 60% longer.
+    private const int MaximumRepeatedSize = 120;
 
     // The body is written twice, so a very long one is not worth it.
     private const int MaximumLinearCode = 40_000;
@@ -69,7 +70,7 @@ internal sealed partial class CSharpEmitter
         var outerSums = EnterLoop(loop.Syntax, scope, scope, iterations: null);
         try
         {
-            var linear = new LinearLoop("__velaLinear" + _rangeIdentifier.ToString(CultureInfo.InvariantCulture), null);
+            var linear = new LinearLoop("__velaLinear" + _rangeIdentifier.ToString(CultureInfo.InvariantCulture), null, loop.Syntax);
             HideAssigned(linear, loop.Syntax);
             FindCounters(loop.Syntax, linear, scope);
             if (linear.Counters.Count == 0 || LinearWhileText(loop, linear, scope, returnType) is not { } text)
@@ -101,16 +102,16 @@ internal sealed partial class CSharpEmitter
             linear.IsCondition = false;
             _ = FindLinear(loop.Body, linear, body, scope);
             var used = linear.UsedCounters.ToArray();
-            if (!IsWorthwhile(linear, loop.Syntax) || !TryAddTests(linear)
+            if (!IsWorthwhile(linear) || !TryAddTests(linear)
                 // Each statement that changes one of them has to change the variable of this loop.
                 || Array.Exists(used, counter => linear.Changes.Values.Count(change => linear.Counters[change.Counter] == counter) != counter.Statements))
             {
                 return null;
             }
 
-            // These tests go first, because they fail when the loop has few iterations left.
+            // These tests go first, because they fail when the loop has few iterations left. They can use the length of a row.
             var others = (linear.MinimumIterations - 1).ToString(CultureInfo.InvariantCulture);
-            linear.Tests.InsertRange(0, used.Select(counter => body[counter.Form.Variable!]).Where(static interval => interval.HasLimits)
+            linear.Tests.InsertRange(FirstTestWithRows(linear, used.Select(counter => body[counter.Form.Variable!])), used.Select(counter => body[counter.Form.Variable!]).Where(static interval => interval.HasLimits)
                 .Select(interval => $"{interval.High!.Code} - {interval.Low!.Code} >= {others}"));
 
             var names = used.Select(static counter => counter.Symbol.CSharpCode).ToArray();
@@ -156,14 +157,14 @@ internal sealed partial class CSharpEmitter
     /// Whether a loop that can end soon saves enough with the elements that it finds: an index with arithmetic, or more elements
     /// than the ones that it changes.
     /// </summary>
-    private static bool IsWorthwhile(LinearLoop linear, SyntaxNode loop)
+    private static bool IsWorthwhile(LinearLoop linear)
     {
         // An element that repeats is only found once. One that changes has to wait for the memory anyway.
         var elements = linear.Elements.DistinctBy(static each => each.Value).ToArray();
-        var changes = OperationTree.Walk(loop).OfType<AssignmentExpressionSyntax>().Select(static assignment => assignment.Target).OfType<IndexExpressionSyntax>()
-            .Where(linear.Elements.ContainsKey).Select(target => linear.Elements[target]).Distinct().Count();
-        var operations = elements.Sum(static each => OperationTree.Walk(each.Key.Index).Count(static node => node is BinaryExpressionSyntax));
-        return elements.Length + operations > 1 && changes < elements.Length + operations;
+        var changes = linear.Elements.Where(each => linear.Targets.Contains(each.Key)).Select(static each => each.Value).Distinct().Count();
+        var operations = elements.Select(static each => each.Key.Index).Concat(linear.Values.Keys).Sum(static index => OperationTree.Walk(index).Count(static node => node is BinaryExpressionSyntax));
+        var work = elements.Length + operations + linear.FixedRows.Count;
+        return work > 1 && changes < work;
     }
 
     /// <summary>
@@ -196,8 +197,10 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Whether the program can have the first iterations of a loop one after the other.</summary>
     private static bool CanRepeatFirst(BlockSyntax body) =>
-        // Out of the loop, there is no other iteration to continue with.
-        OperationTree.Walk(body).Take(MaximumRepeatedSize + 1).Count() <= MaximumRepeatedSize && !OperationTree.Walk(body).Any(static node => node is ContinueStatementSyntax);
+        // C# has no way to continue after an iteration and also to leave all of them.
+        OperationTree.Walk(body).Take(MaximumRepeatedSize + 1).Count() <= MaximumRepeatedSize && !(HasContinue(body) && OperationTree.Walk(body).Any(static node => node is BreakStatementSyntax));
+
+    private static bool HasContinue(BlockSyntax body) => OperationTree.Walk(body).Any(static node => node is ContinueStatementSyntax);
 
     /// <summary>Writes the tests of a loop, and after them the normal loop and the one without tests.</summary>
     /// <param name="loop">The loop without tests, in a block.</param>
@@ -206,6 +209,11 @@ internal sealed partial class CSharpEmitter
         if (linear.Range is { } range)
         {
             _writer.WriteLine(LastNumber(range));
+        }
+
+        foreach (var row in LinearRowDeclarations(linear))
+        {
+            _writer.WriteLine(row);
         }
 
         // The normal loop goes first, so the processor finds it without a jump. It is the one of the loops with few iterations.
@@ -219,11 +227,12 @@ internal sealed partial class CSharpEmitter
 
     /// <summary>Writes the first iterations of the normal loop one after the other, and then the tests and the two loops.</summary>
     /// <param name="condition">The condition of the normal loop.</param>
+    /// <param name="hasContinue">Whether a statement of the body goes to the next iteration.</param>
     /// <param name="loop">The loop without tests, in a block.</param>
     /// <param name="start">Where the normal loop starts.</param>
     /// <param name="bodyStart">Where the body of the normal loop starts, after its brace.</param>
     /// <param name="cursor">The lines that give the cursor of a <c>for</c> loop its value and that go to the next one, or null.</param>
-    private void WriteFirstIterations(string condition, LinearLoop linear, string loop, int start, int bodyStart, (string Declaration, string Advance)? cursor = null)
+    private void WriteFirstIterations(string condition, bool hasContinue, LinearLoop linear, string loop, int start, int bodyStart, (string Declaration, string Advance)? cursor = null)
     {
         var (normalLoop, body) = (_writer.Since(start), _writer.Since(bodyStart));
         _writer.Truncate(start);
@@ -243,8 +252,21 @@ internal sealed partial class CSharpEmitter
                 _writer.WriteLine(declared.Declaration);
             }
 
+            if (hasContinue)
+            {
+                // A continue leaves this block, which only runs once.
+                _writer.WriteLine("do");
+                _writer.WriteLine("{");
+            }
+
             // It has the brace that ends the normal loop.
             _writer.AppendGenerated(body);
+            if (hasContinue)
+            {
+                _writer.WriteLine("while (false);");
+                _writer.WriteLine("}");
+            }
+
             if (cursor is { } advanced)
             {
                 _writer.WriteLine(advanced.Advance);

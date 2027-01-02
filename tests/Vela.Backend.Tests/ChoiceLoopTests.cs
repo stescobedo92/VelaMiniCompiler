@@ -406,6 +406,36 @@ public sealed class ChoiceLoopTests
         _ = RunBothWays(Source, 50);
     }
 
+    [Theory]
+    [InlineData("let few = k + n;", "few", true)]
+    [InlineData("let few = Array<Int>(8); few[n % 8] = k;", "few[n % 8]", false)]
+    [InlineData("let bits = Array<Bool>(1024); bits[n] = k > 0;", "if bits[n] { 1 } else { 0 }", false)]
+    public void AFunctionWithAnArrayInTheStackOrInBitsDoesNotCallTheBlocks(string local, string result, bool isRewritten)
+    {
+        // Such a function can check the indexes of a loop once, but its loops are the ones that it had before the blocks.
+        var source = $$"""
+            fn loop(a: Array<Int>, b: Array<Int>, k: Int, n: Int) -> Int {
+                {{local}}
+                for i in 0..n { if a[i] + k < b[i] { b[i] = a[i] + k; } }
+                var i = 0;
+                while i < n { if a[i] > b[i] + k { b[i] = a[i] - k; } i += 1; }
+                return {{result}};
+            }
+            fn main() -> Void {
+                let a = Array<Int>(90);
+                let b = Array<Int>(90);
+                for i in 0..90 { a[i] = (i * 7919) % 101 - 9; b[i] = (i * 104729) % 97; }
+                print(loop(a, b, 3, 90));
+                for x in b { print(x); }
+            }
+            """;
+        var generated = GeneratedProgram.Generate(source, optimize: true);
+        var function = generated[generated.IndexOf(" int loop(", StringComparison.Ordinal)..generated.IndexOf(" void main(", StringComparison.Ordinal)];
+        Assert.Equal(isRewritten ? 3 : 1, function.Split("VelaChoices.HasBlocks").Length);
+        Assert.Contains("__velaLinear", function, StringComparison.Ordinal);
+        _ = isRewritten ? RunBothWays(source, 90) : GeneratedProgram.RunBothWays(source);
+    }
+
     [Fact]
     public void ALoopThatReadsWhatItHasJustWrittenDoesNotCallTheBlocks()
     {

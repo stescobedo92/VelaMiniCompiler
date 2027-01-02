@@ -28,7 +28,9 @@ internal sealed partial class CSharpEmitter
         var script = TextSpan.FromBounds(statements.Operations[0].Source.Span.Start, statements.Operations[^1].Source.Span.End);
         _bindingScope = script;
         InspectBody(script);
-        FindTextViews([], [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()], isAsync: false, VelaType.Unit, name: null);
+        StatementSyntax[] syntax = [.. statements.Operations.Select(static operation => operation.Source).OfType<StatementSyntax>()];
+        InspectStatements(syntax, scope);
+        FindTextViews([], syntax, isAsync: false, VelaType.Unit, name: null);
 
         // No function has an empty name, so no other one gives these names to its structs.
         BeginFunctionStructs(string.Empty, script, isGeneric: false);
@@ -607,7 +609,7 @@ internal sealed partial class CSharpEmitter
             IndexExpressionSyntax index when LinearElement(index) is not null => index,
             IndexExpressionSyntax index => index with
             {
-                Receiver = StabilizeOperand(index.Receiver, scope, statementScope, isFieldReceiver: false),
+                Receiver = IsFixedRow(index.Receiver) ? index.Receiver : StabilizeOperand(index.Receiver, scope, statementScope, isFieldReceiver: false),
                 Index = StabilizeOperand(index.Index, scope, statementScope, isFieldReceiver: false, isRealIndex: HasRealElements(index.Receiver, scope))
             },
             _ => assignment.Target
@@ -985,20 +987,20 @@ internal sealed partial class CSharpEmitter
             FillBeforeRange(loop, range, loopScope, identifier, loopStart, loopVariable.Range ?? FullRange(elementType), stride);
         }
 
-        if (!_optimize || vectorStart is null || _hasShortRows || _localStorage || _diagnostics.HasErrors)
+        if (!_optimize || vectorStart is null || _hasShortRows || _diagnostics.HasErrors)
         {
             LeaveLoop(outerSums, scope);
             return;
         }
 
-        if (TryJoinIterations(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, loopStart, header, binding))
+        if (!_localStorage && TryJoinIterations(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, loopStart, header, binding))
         {
             Decision(loop.Syntax, true, "Combined independent iterations");
             LeaveLoop(outerSums, scope);
             return;
         }
 
-        if ((VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
+        if (!_localStorage && (VectorLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
             ?? PairedSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, isLongCursor)
             ?? TableLoopLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)
             ?? WholeSumLines(loop, range, loopScope, loopVariable, identifier, vectorStart, endName)) is { } lines)
@@ -1013,7 +1015,7 @@ internal sealed partial class CSharpEmitter
         var canEndEarly = CanEndEarly(loop);
         var linear = canEndEarly && !CanRepeatFirst(loop.Body) ? null
             : LinearForOf(loop, range, loopScope, loopVariable, identifier, vectorStart, endName, stride, step is null ? 1 : step.IntConstant);
-        if (range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding, loopVariable, linear: null) is { } keptLoop)
+        if (!_localStorage && range.Step is null && KeptLoopText(loop, loopScope, returnType, identifier, vectorStart, condition, header, binding, loopVariable, linear: null) is { } keptLoop)
         {
             Decision(loop.Syntax, true, "Reused elements across iterations");
             var normalLoop = _writer.Since(loopStart);
@@ -1047,7 +1049,7 @@ internal sealed partial class CSharpEmitter
 
             InsertBefore(loopStart, choices);
         }
-        else if (TwinLoopText(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, isLongCursor) is { } twinLoop)
+        else if (!_localStorage && TwinLoopText(loop, range, loopScope, loopVariable, returnType, identifier, vectorStart, endName, isLongCursor) is { } twinLoop)
         {
             Decision(loop.Syntax, true, "Paired independent loops");
             var normalLoop = _writer.Since(loopStart);
@@ -1055,7 +1057,7 @@ internal sealed partial class CSharpEmitter
             _writer.AppendGenerated(twinLoop);
             _writer.AppendGenerated(normalLoop);
         }
-        else if (linear is not null && (!canEndEarly || IsWorthwhile(linear, loop.Body))
+        else if (linear is not null && (!canEndEarly || IsWorthwhile(linear))
             && LinearForText(loop, range, linear, loopScope, loopVariable, returnType) is { } linearLoop)
         {
             if (canEndEarly)
@@ -1063,7 +1065,7 @@ internal sealed partial class CSharpEmitter
                 Decision(loop.Syntax, true, "Checked the indexes once");
                 var cursor = $"{(isLongCursor ? "long" : elementCSharp)} __velaRangeValue{identifier} = {vectorStart};";
                 var advance = step is null ? $"{vectorStart}++;" : $"{vectorStart} += __velaRangeStep{identifier};";
-                WriteFirstIterations(condition, linear, linearLoop, loopStart, bodyStart, (cursor, advance));
+                WriteFirstIterations(condition, HasContinue(loop.Body), linear, linearLoop, loopStart, bodyStart, (cursor, advance));
             }
             else
             {
@@ -1132,7 +1134,7 @@ internal sealed partial class CSharpEmitter
         if (known is not null && LinearWhileText(loop, scope, returnType, known) is var (linear, linearLoop))
         {
             Decision(loop.Syntax, true, "Checked the indexes once");
-            WriteFirstIterations(condition, linear, linearLoop, start, bodyStart);
+            WriteFirstIterations(condition, HasContinue(loop.Body), linear, linearLoop, start, bodyStart);
         }
 
         if (choices is not null)
